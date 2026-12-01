@@ -1897,6 +1897,27 @@ body {
     box-shadow: none !important;
 }
 
+/* Paid / Unpaid toggle, Summary Agent Commission - Advance RM300. */
+.btn-payout-paid {
+    background: #fff;
+    color: #64748b;
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    padding: 3px 8px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    min-width: 62px;
+}
+.btn-payout-paid:hover { border-color: #94a3b8; color: #334155; }
+.btn-payout-paid.is-paid {
+    background: #dcfce7;
+    color: #166534;
+    border-color: #86efac;
+}
+.btn-payout-paid.is-paid:hover { background: #bbf7d0; }
+.btn-payout-paid:disabled { opacity: 0.6; cursor: wait; }
+
 .btn-commission-slip:hover {
     background-color: #eff6ff !important;
     color: #1d4ed8 !important;

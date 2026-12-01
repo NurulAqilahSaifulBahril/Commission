@@ -8006,6 +8006,40 @@ def invoice_payments_api():
                         "payments": []}), 500
 
 
+@app.route("/api/payout-paid", methods=["GET", "POST"])
+@login_required
+def payout_paid_api():
+    """Paid / Unpaid buttons on Basic & NFP Summary Agent Commission (Advance
+    RM300). Finance housekeeping like the PB refund ticks: any signed-in user
+    may toggle one, stamped and audited."""
+    if request.method == "GET":
+        try:
+            year = int(request.args.get("year", "0"))
+            month = int(request.args.get("month", "0"))
+            stage = str(request.args.get("stage", "") or "").strip()
+            return jsonify({"paid": db.list_payout_paid(year, month, stage)})
+        except Exception as e:
+            _log("[PAYOUT PAID LOAD ERROR]\n" + traceback.format_exc())
+            return jsonify({"paid": {}, "error": str(e)}), 200
+
+    user = auth.current_user()
+    payload = request.json or {}
+    try:
+        year = int(payload.get("year") or 0)
+        month = int(payload.get("month") or 0)
+        if not (2000 <= year <= 2100 and 1 <= month <= 12):
+            return jsonify({"error": "year and month are required"}), 400
+        agent = str(payload.get("agent") or "").strip()
+        saved = db.save_payout_paid(year, month, str(payload.get("stage") or ""),
+                                    agent, bool(payload.get("paid")), user["username"])
+        return jsonify({"status": "success", "agent": agent, "mark": saved})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        _log("[PAYOUT PAID SAVE ERROR]\n" + traceback.format_exc())
+        return jsonify({"error": str(e)}), 500
+
+
 @app.route("/api/pb-refunds", methods=["GET", "POST"])
 @login_required
 def pb_refunds_api():

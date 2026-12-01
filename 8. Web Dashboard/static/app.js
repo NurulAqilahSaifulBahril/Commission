@@ -4949,8 +4949,22 @@ modalPackageType.value = defaults.pkg || "-";
             else if (hl === "referral fee") th.classList.add("referral-header");
             trHead.appendChild(th);
         });
+        // Paid / Unpaid button per agent, before Action, on the Advance RM300
+        // stage only (user, 2026-12-01).
+        const showPaid = stageTitle === "Advance RM300";
+        if (showPaid) {
+            const thPaid = document.createElement("th");
+            thPaid.textContent = "Paid";
+            thPaid.style.textAlign = "center";
+            thPaid.style.width = "80px";
+            thPaid.title = "Click to mark the agent's RM 300 advance Paid; click again for Unpaid.";
+            trHead.appendChild(thPaid);
+            loadPayoutPaid("advance");
+        }
         const thAction = document.createElement("th");
-        thAction.textContent = "Action";
+        // Basic & NFP calls it Slip: all it holds is the Commission Slip
+        // button (user, 2026-12-01).
+        thAction.textContent = state.activeSection === "basic_nfp" ? "Slip" : "Action";
         thAction.style.textAlign = "center";
         thAction.style.width = "75px";
         trHead.appendChild(thAction);
@@ -5168,6 +5182,32 @@ modalPackageType.value = defaults.pkg || "-";
                 tr.appendChild(td);
             }
 
+            if (showPaid && agentVisible[ri]) {
+                const tdPaid = document.createElement("td");
+                tdPaid.style.textAlign = "center";
+                tdPaid.style.verticalAlign = "middle";
+                if (agentSpans[ri] > 1) tdPaid.rowSpan = agentSpans[ri];
+                const paidName = String(fullAgentNames[ri] || "");
+                const paidKey = paidName.toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+                if (paidKey && !/total|summary|grand/.test(paidKey)) {
+                    const btn = document.createElement("button");
+                    btn.type = "button";
+                    btn.className = "btn-payout-paid";
+                    btn.dataset.paidKey = paidKey;
+                    btn.dataset.paidAgent = paidName;
+                    paintPaidButton(btn);
+                    btn.addEventListener("click", (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();   // not the row's show-customers click
+                        togglePayoutPaid(btn, "advance");
+                    });
+                    tdPaid.appendChild(btn);
+                } else {
+                    tdPaid.textContent = "-";
+                }
+                tr.appendChild(tdPaid);
+            }
+
             // Action column cell for Monthly Commission Slip
             if (agentVisible[ri]) {
                 const tdAction = document.createElement("td");
@@ -5203,6 +5243,78 @@ modalPackageType.value = defaults.pkg || "-";
         hr.className = "agent-summary-inline-divider";
         wrapper.appendChild(hr);
         tableContainer.insertBefore(wrapper, dataTable);
+    }
+
+    // ------------------------------------------------------------------
+    // Paid / Unpaid marks (Summary Agent Commission - Advance RM300)
+    // ------------------------------------------------------------------
+    // One month and stage at a time: { id: "2026-11-advance", marks, loading }.
+    let payoutPaid = { id: "", marks: {}, loading: false };
+
+    function payoutPaidId(stage) {
+        return `${state.activeYear}-${parseInt(state.activeMonth)}-${stage}`;
+    }
+
+    /** Loads the month's marks once, then repaints the buttons already on
+     *  screen -- no redraw, so nothing the user is looking at moves. */
+    function loadPayoutPaid(stage) {
+        const id = payoutPaidId(stage);
+        if (payoutPaid.id === id) return;
+        payoutPaid = { id, marks: {}, loading: true };
+        const q = `year=${encodeURIComponent(state.activeYear)}&month=${encodeURIComponent(parseInt(state.activeMonth))}`
+            + `&stage=${encodeURIComponent(stage)}`;
+        fetch(`/api/payout-paid?${q}`, { cache: "no-store" })
+            .then(r => r.json())
+            .then(d => { if (payoutPaid.id === id) payoutPaid.marks = (d && d.paid) || {}; })
+            .catch(() => {})
+            .finally(() => {
+                if (payoutPaid.id !== id) return;
+                payoutPaid.loading = false;
+                document.querySelectorAll(".btn-payout-paid").forEach(paintPaidButton);
+            });
+    }
+
+    function paintPaidButton(btn) {
+        const mark = payoutPaid.marks[btn.dataset.paidKey];
+        btn.disabled = payoutPaid.loading;
+        btn.classList.toggle("is-paid", !!mark);
+        btn.textContent = payoutPaid.loading ? "…" : (mark ? "✓ Paid" : "Unpaid");
+        // paid_at is stored in UTC; shown in the viewer's local time.
+        const when = mark && mark.paid_at && !isNaN(new Date(mark.paid_at))
+            ? new Date(mark.paid_at).toLocaleString("en-MY", { day: "numeric", month: "short", year: "numeric",
+                                                              hour: "2-digit", minute: "2-digit" }) : "";
+        btn.title = mark
+            ? `Paid — marked by ${mark.paid_by || "?"}${when ? " on " + when : ""}. Click to set Unpaid.`
+            : "Unpaid. Click to mark Paid.";
+    }
+
+    function togglePayoutPaid(btn, stage) {
+        if (payoutPaid.loading || btn.disabled) return;
+        const id = payoutPaid.id;
+        const key = btn.dataset.paidKey;
+        const paid = !payoutPaid.marks[key];
+        btn.disabled = true;
+        fetch("/api/payout-paid", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                year: state.activeYear, month: parseInt(state.activeMonth), stage,
+                agent: btn.dataset.paidAgent, paid,
+            }),
+        })
+            .then(r => r.json().then(d => ({ ok: r.ok, d })))
+            .then(({ ok, d }) => {
+                if (!ok || !d || d.error) throw new Error((d && d.error) || "Save failed");
+                if (payoutPaid.id !== id) return;
+                if (d.mark) payoutPaid.marks[key] = d.mark;
+                else delete payoutPaid.marks[key];
+            })
+            .catch(err => alert("Could not save Paid: " + err.message))
+            .finally(() => {
+                document.querySelectorAll(".btn-payout-paid").forEach(b => {
+                    if (b.dataset.paidKey === key) paintPaidButton(b);
+                });
+            });
     }
 
     // ------------------------------------------------------------------
