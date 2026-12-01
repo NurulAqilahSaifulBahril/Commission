@@ -2168,6 +2168,48 @@ def build_customer_summary_rows(
 
 
 # ---------------------------------------------------------------------------
+# Paid / Unpaid marks from the dashboard's Summary Agent Commission
+# ---------------------------------------------------------------------------
+
+def payout_paid_lookup(year: int, month: int, stage: str):
+    """A function agent name -> True when that agent is marked Paid for the
+    month and stage on the dashboard (Basic & NFP, Advance RM300 Paid button;
+    user, 2026-12-01). Names are matched as typed and as their resolved full
+    name, so the export's spelling and the button's need not be identical.
+    Read fresh each export: a mark made a moment ago must show. None when the
+    dashboard DB cannot be read, so the column says so instead of "Unpaid"."""
+    def _k(s):
+        return " ".join(str(s or "").lower().split())
+    try:
+        dashboard_dir = REPO_ROOT / "8. Web Dashboard"
+        if str(dashboard_dir) not in sys.path:
+            sys.path.insert(0, str(dashboard_dir))
+        import db as _dashboard_db
+        marks = _dashboard_db.list_payout_paid(int(year), int(month), stage)
+    except Exception as exc:
+        print(f"  [warn] Paid marks unavailable: {exc}")
+        return None
+    keys = set()
+    for key, mark in marks.items():
+        keys.add(_k(key))
+        for name in (mark.get("agent"), key):
+            try:
+                keys.add(_k(_agent_names.resolve(name)))
+            except Exception:
+                pass
+    keys.discard("")
+
+    def is_paid(agent) -> bool:
+        if _k(agent) in keys:
+            return True
+        try:
+            return _k(_agent_names.resolve(agent)) in keys
+        except Exception:
+            return False
+    return is_paid
+
+
+# ---------------------------------------------------------------------------
 # Referral overrides entered on the dashboard's Basic & NFP table
 # ---------------------------------------------------------------------------
 
@@ -6057,12 +6099,27 @@ def build_commission_excel(
                         curr_row = write_block(ws, curr_row + 1, None,
                                                ["No.", "Agent"] + [f"Advance RM300 (RM) - {_mon(ym)}" for ym in yms]
                                                + ["Remarks"], t1, total_row_fill=advance_total_fill)
-                        t2 = [[no, a, f"{sum(by_agent[a].values()):,.2f}", ""]
+                        # Paid / Unpaid as marked on the dashboard's Summary
+                        # Agent Commission - Advance RM300 (user, 2026-12-01).
+                        is_paid = payout_paid_lookup(year, m, "advance")
+                        t2 = [[no, a, f"{sum(by_agent[a].values()):,.2f}",
+                               ("Paid" if is_paid(a) else "Unpaid") if is_paid else "-", ""]
                               for no, a in enumerate(agents, start=1)]
-                        t2.append(["Total", "", f"{sum(sum(v.values()) for v in by_agent.values()):,.2f}", ""])
+                        n_paid = sum(1 for r in t2 if r[3] == "Paid")
+                        t2.append(["Total", "", f"{sum(sum(v.values()) for v in by_agent.values()):,.2f}",
+                                   f"{n_paid} of {len(agents)} paid" if is_paid else "", ""])
+                        t2_start = curr_row
                         curr_row = write_block(ws, curr_row, None,
-                                               ["No.", "Agent", "Commission (RM)", "Remarks"], t2,
+                                               ["No.", "Agent", "Commission (RM)", "Paid", "Remarks"], t2,
                                                total_row_fill=advance_total_fill)
+                        # Paid in green, like the dashboard button.
+                        for rr in range(t2_start, curr_row):
+                            c = ws.cell(row=rr, column=4)
+                            if c.value == "Paid":
+                                c.fill = PatternFill("solid", fgColor="DCFCE7")
+                                c.font = Font(bold=True, color="166534")
+                            if c.value in ("Paid", "Unpaid"):
+                                c.alignment = Alignment(horizontal="center", vertical="center")
                 if stage == "balance":
                     # Three independent lists under the table, side by side,
                     # each with its own total (user, 2026-10-23): referral
