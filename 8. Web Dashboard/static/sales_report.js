@@ -384,6 +384,64 @@
         return ` data-cases="${i}" data-ep="${i}"`;
     }
 
+    /** Registers an agent's Collected Payment cell: hovering it lists every
+     *  case behind the figure with the cash received on it, like the NOC
+     *  hover; clicking opens the full list in a popup that can scroll (user,
+     *  1 Dec 2026). `groups` is [{label, type, custs}] -- one per NOC cell, so
+     *  the cases are exactly the ones the row counts. */
+    function collectedAttrs(agentName, total, groups) {
+        const cases = [];
+        groups.forEach(g => (g.custs || []).filter(Boolean).forEach(c =>
+            cases.push({ ...c, mo: g.label, ty: g.type, ord: g.ord })));
+        if (!cases.length) return "";
+        cases.sort((x, y) => (x.ord - y.ord) || String(x.n).localeCompare(String(y.n)));
+        caseLists.push({ collected: { agent: agentName, total: Number(total) || 0, cases } });
+        const i = caseLists.length - 1;
+        return ` data-cases="${i}" data-pop="${i}"`;
+    }
+
+    /** The Collected Payment table: one row per case -- its month and line,
+     *  the payments received (count, latest paid date), the cash collected
+     *  and the share of the invoice that is. `full` is the popup, untrimmed. */
+    function collectedTable(c, full) {
+        // "c" is the server's own figure for the case, the one the cell sums;
+        // the payment list is the fallback for an older payload.
+        const paidOf = x => x.c !== undefined ? Number(x.c) || 0
+            : (x.p || []).reduce((t, p) => t + (Number(p.a) || 0), 0);
+        const latest = x => (x.p || []).map(p => p.d || "").filter(Boolean).sort().pop() || "";
+        const shown = full ? c.cases : c.cases.slice(0, 12);
+        const more = c.cases.length - shown.length;
+        const rows = shown.map(x => {
+            const amt = paidOf(x);
+            const n = (x.p || []).length;
+            const pct = x.pc === undefined ? "—"
+                : x.pc.toLocaleString("en-MY", { maximumFractionDigits: 1 }) + "%";
+            return `<tr><td>${escapeHtml(x.mo)}</td><td class="sr-tip-cust">${escapeHtml(x.n)}</td>`
+                + `<td>${escapeHtml(x.ty || "")}</td><td class="numeric">${n || "—"}</td>`
+                + `<td>${escapeHtml(latest(x) || "—")}</td>`
+                + (n || amt ? `<td class="numeric">${fmtRM(amt)}</td>` : `<td class="sr-tip-none">no payment</td>`)
+                + `<td class="numeric">${pct}</td></tr>`;
+        }).join("") + (more
+            ? `<tr><td colspan="7" class="sr-tip-none">…and ${plural(more, "more case")} — click for all</td></tr>` : "");
+        const sumCases = c.cases.reduce((t, x) => t + paidOf(x), 0);
+        const payCount = c.cases.reduce((t, x) => t + (x.p || []).length, 0);
+        // The cell's own figure is summed on the server; a case with no
+        // customer name has no row here, so say so rather than not add up.
+        const gap = Math.abs(sumCases - c.total) >= 0.01
+            ? `<div class="sr-tip-note">Cell shows ${fmtRM(c.total)}; ${fmtRM(c.total - sumCases)} is on cases with no customer name.</div>` : "";
+        return `<div class="sr-tip-head">${escapeHtml(c.agent)} — Collected ${fmtRM(c.total)},
+                ${plural(c.cases.length, "case")}</div>
+            <div class="sr-tip-note">Payments received up to the end of the period shown.</div>${gap}
+            <table class="sr-tip-table">
+                <thead><tr><th>Month</th><th>Customer</th><th>Line</th><th>Payments</th>
+                    <th>Last paid</th><th>Collected</th><th>% Payment</th></tr></thead>
+                <tbody>${rows}</tbody>
+                <tfoot><tr class="sr-tip-total"><td colspan="3">Total (${plural(c.cases.length, "case")})</td>
+                    <td class="numeric">${payCount}</td><td></td>
+                    <td class="numeric">${fmtRM(sumCases)}</td><td></td></tr></tfoot>
+            </table>`;
+    }
+
     /** How one case's EP was reached, read off its own figures: the rule is
      *  whichever one the numbers fit, so the panel never claims a rule the
      *  calculation did not use. */
@@ -572,7 +630,8 @@
         const entry = caseLists[Number(cell.dataset.cases)];
         if (!entry) return;
         const tip = document.getElementById("srCaseTip");
-        tip.innerHTML = entry.ep ? epTable(entry.ep) : caseTable(entry);
+        tip.innerHTML = entry.ep ? epTable(entry.ep)
+            : entry.collected ? collectedTable(entry.collected, false) : caseTable(entry);
         tip.hidden = false;
         // Measured against documentElement rather than window.innerWidth: the
         // latter reads 0 in an embedded preview, which sent the clamp the wrong
@@ -598,10 +657,13 @@
     }
 
     function showEpPopup(cell) {
-        const entry = caseLists[Number(cell.dataset.ep)];
-        if (!entry || !entry.ep) return;
+        const entry = caseLists[Number(cell.dataset.ep ?? cell.dataset.pop)];
+        if (!entry || !(entry.ep || entry.collected)) return;
         hideCaseTip();
-        document.getElementById("srEpBody").innerHTML = epTable(entry.ep);
+        document.getElementById("srEpTitle").textContent = entry.ep
+            ? "How the EP point is worked out" : "Collected payment by case";
+        document.getElementById("srEpBody").innerHTML = entry.ep
+            ? epTable(entry.ep) : collectedTable(entry.collected, true);
         document.getElementById("srEpModal").style.display = "flex";
     }
 
@@ -696,7 +758,16 @@
                 : "Nothing invoiced in this period";
             // Collected sits between the months and TOTAL, one merged cell per agent.
             if (first) {
-                cells.push(`<td class="numeric"${span} title="${escapeHtml(collectedTitle)}">${collectedCell}</td>`);
+                // Every NOC cell on the agent's lines, the cases the figure sums.
+                const groups = [];
+                types.forEach(tt => {
+                    for (let m = 1; m <= lm; m++) {
+                        const c = tt.months[m - 1];
+                        if (c) groups.push({ label: MONTH_ABBR[m - 1], type: tt.type, ord: m, custs: c.custs });
+                    }
+                });
+                const pop = collectedAttrs(agent.agent, collected, groups);
+                cells.push(`<td class="numeric"${span}${pop}${pop ? "" : ` title="${escapeHtml(collectedTitle)}"`}>${collectedCell}</td>`);
             }
             cells.push(`<td class="numeric sr-col-total">${t.total_noc}</td>`,
                 `<td class="numeric sr-col-total">${fmtRM(t.total_ans)}</td>`);
@@ -889,7 +960,13 @@
                     cells.push(`<td class="numeric${paid}"${caseAttrs(x.custs, mon(ft.months[j]))}>${x.noc}</td>`,
                         `<td class="numeric${paid}"${paid ? ` title="${PAID_TITLE}"` : ""}>${fmtRM(x.ans)}</td>`);
                 });
-                if (first) cells.push(`<td class="numeric"${span}>${a.collected ? fmtRM(a.collected) : '<span class="sr-muted">—</span>'}</td>`);
+                if (first) {
+                    const groups = [];
+                    types.forEach(tt => tt.months.forEach((x, j) => groups.push(
+                        { label: mon(ft.months[j]), type: tt.type, ord: ft.months[j], custs: x.custs })));
+                    const pop = collectedAttrs(a.agent, a.collected, groups);
+                    cells.push(`<td class="numeric"${span}${pop}>${a.collected ? fmtRM(a.collected) : '<span class="sr-muted">—</span>'}</td>`);
+                }
                 cells.push(`<td class="numeric sr-col-total">${t.total_noc}</td>`,
                     `<td class="numeric sr-col-total">${fmtRM(t.total_ans)}</td>`);
                 if (first) {
@@ -1605,7 +1682,7 @@
             if (cell && !cell.contains(e.relatedTarget)) hideCaseTip();
         });
         sectionsBox.addEventListener("click", (e) => {
-            const cell = e.target.closest("td[data-ep]");
+            const cell = e.target.closest("td[data-ep], td[data-pop]");
             if (cell) showEpPopup(cell);
         });
         const epModal = document.getElementById("srEpModal");

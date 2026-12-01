@@ -2729,12 +2729,14 @@ body {
 }
 
 /* EP Point: a click opens the popup, so it reads as a link, not a hover. */
-.sr-table td[data-ep] {
+.sr-table td[data-ep],
+.sr-table td[data-pop] {
     cursor: pointer;
     text-decoration: underline dotted var(--text-muted, #64748b);
 }
 
-.sr-table td[data-ep]:hover { color: var(--primary, #2563eb); }
+.sr-table td[data-ep]:hover,
+.sr-table td[data-pop]:hover { color: var(--primary, #2563eb); }
 
 .sr-ep-modal-content { max-width: 720px; }
 

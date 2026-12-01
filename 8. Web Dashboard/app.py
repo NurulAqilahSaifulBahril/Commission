@@ -4762,7 +4762,7 @@ def _sales_report_payment_rows(year: int, upto_month: int) -> dict[str, list]:
 
 
 def _case_hover_entry(customer_name, payments, system_price=None, ans=None, fully_paid=None,
-                      paid_pct=None):
+                      paid_pct=None, collected=None):
     """One case for the hover panel, or None when there is no customer to name.
 
     An entry with no payments is still worth returning: the panel says "no
@@ -4784,6 +4784,10 @@ def _case_hover_entry(customer_name, payments, system_price=None, ans=None, full
         entry["f"] = bool(fully_paid)
     if paid_pct is not None:
         entry["pc"] = round(float(paid_pct), 1)
+    # "c": the cash this case adds to the row's Collected Payment -- the very
+    # figure the cell sums, so the Collected hover always adds up to it.
+    if collected is not None:
+        entry["c"] = round(float(collected), 2)
     return entry
 
 
@@ -5701,7 +5705,8 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
         customer = _case_hover_entry(r.get("customer_name"),
                                      payment_rows.get(str(bubble or "")),
                                      r.get("total_amount"), ans, fully_paid,
-                                     (paid_so_far / total * 100) if total > 0 else None)
+                                     (paid_so_far / total * 100) if total > 0 else None,
+                                     payments.get(str(bubble or ""), zero))
         if customer:
             entry["custs"].setdefault(kind, {}).setdefault(when.month, []).append(customer)
         if when.month == SALES_REPORT_SPLIT_MONTH:
