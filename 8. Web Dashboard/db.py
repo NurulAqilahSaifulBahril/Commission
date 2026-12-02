@@ -172,6 +172,7 @@ def init_db() -> None:
                 stage TEXT NOT NULL,
                 agent_key TEXT NOT NULL,
                 agent_name TEXT,
+                status TEXT NOT NULL DEFAULT 'paid',
                 paid_by TEXT,
                 paid_at TEXT,
                 UNIQUE (year, month, stage, agent_key)
@@ -637,6 +638,10 @@ def init_db() -> None:
             CREATE UNIQUE INDEX IF NOT EXISTS idx_payout_approvals_kind
                 ON payout_approvals (agent_type, invoice_number, kind);
 
+            -- Paid column dropdown statuses: unpaid (deleted), paid, clawback,
+            -- clawback_collected. Existing rows default to 'paid'.
+            ALTER TABLE payout_paid_marks ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'paid';
+
             """
         )
 
@@ -839,65 +844,101 @@ def _paid_agent_key(agent: str) -> str:
     return " ".join(str(agent or "").lower().split())
 
 
+VALID_PAYOUT_PAID_STATUSES = ("unpaid", "paid", "clawback", "clawback_collected")
+
+
+def _normalize_payout_paid_status(value: Any) -> str:
+    if isinstance(value, bool):
+        return "paid" if value else "unpaid"
+    raw = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if raw in VALID_PAYOUT_PAID_STATUSES:
+        return raw
+    raise ValueError(f"invalid status: {value!r}")
+
+
 def list_payout_paid(year: int, month: int, stage: str) -> dict[str, dict[str, Any]]:
-    """Agents marked Paid for one month and payout stage, keyed by the agent
-    name lower-cased with single spaces."""
+    """Agents marked with a payout status for one month and stage, keyed by
+    the agent name lower-cased with single spaces."""
     with _connect() as conn:
         rows = conn.execute(
-            """SELECT agent_key, agent_name, paid_by, paid_at
+            """SELECT agent_key, agent_name,
+                      COALESCE(NULLIF(status, ''), 'paid') AS status,
+                      paid_by, paid_at
                  FROM payout_paid_marks
                 WHERE year = %s AND month = %s AND stage = %s""",
             (int(year), int(month), str(stage)),
         ).fetchall()
-    return {str(r["agent_key"]): {"agent": r["agent_name"] or "", "paid_by": r["paid_by"] or "",
-                                  "paid_at": r["paid_at"] or ""} for r in rows}
+    return {
+        str(r["agent_key"]): {
+            "agent": r["agent_name"] or "",
+            "status": str(r["status"] or "paid"),
+            "paid_by": r["paid_by"] or "",
+            "paid_at": r["paid_at"] or "",
+        }
+        for r in rows
+    }
 
 
-def save_payout_paid(year: int, month: int, stage: str, agent: str, paid: bool,
+def save_payout_paid(year: int, month: int, stage: str, agent: str, status: Any,
                      username: str) -> dict[str, Any] | None:
-    """Mark one agent Paid (insert) or Unpaid (delete) for a month and stage.
-    Returns the saved mark, or None once Unpaid."""
+    """Save one agent's payout status ('unpaid', 'paid', 'clawback',
+    'clawback_collected') for a month and stage. 'unpaid' deletes the row and
+    returns None; all other statuses upsert and return the saved mark."""
     key = _paid_agent_key(agent)
     if not key:
         raise ValueError("agent is required")
     stage = str(stage or "").strip()
     if not stage:
         raise ValueError("stage is required")
+    norm_status = _normalize_payout_paid_status(status)
     now = _now()
+    clean_agent = str(agent).strip()
     with _lock, _connect() as conn:
         existing = conn.execute(
-            """SELECT paid_by, paid_at FROM payout_paid_marks
+            """SELECT COALESCE(NULLIF(status, ''), 'paid') AS status, paid_by, paid_at
+                 FROM payout_paid_marks
                 WHERE year = %s AND month = %s AND stage = %s AND agent_key = %s""",
             (int(year), int(month), stage, key),
         ).fetchone()
-        if paid and not existing:
+        old_status = str(existing["status"]) if existing else "unpaid"
+        if norm_status == "unpaid":
+            if existing:
+                conn.execute(
+                    """DELETE FROM payout_paid_marks
+                        WHERE year = %s AND month = %s AND stage = %s AND agent_key = %s""",
+                    (int(year), int(month), stage, key),
+                )
+        elif existing:
+            if old_status != norm_status:
+                conn.execute(
+                    """UPDATE payout_paid_marks
+                          SET status = %s, agent_name = %s, paid_by = %s, paid_at = %s
+                        WHERE year = %s AND month = %s AND stage = %s AND agent_key = %s""",
+                    (norm_status, clean_agent, username, now, int(year), int(month), stage, key),
+                )
+        else:
             conn.execute(
                 """INSERT INTO payout_paid_marks
-                   (year, month, stage, agent_key, agent_name, paid_by, paid_at)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s)""",
-                (int(year), int(month), stage, key, str(agent).strip(), username, now),
+                   (year, month, stage, agent_key, agent_name, status, paid_by, paid_at)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                (int(year), int(month), stage, key, clean_agent, norm_status, username, now),
             )
-        elif not paid and existing:
-            conn.execute(
-                """DELETE FROM payout_paid_marks
-                    WHERE year = %s AND month = %s AND stage = %s AND agent_key = %s""",
-                (int(year), int(month), stage, key),
-            )
-        if bool(existing) != bool(paid):
+        if old_status != norm_status:
             conn.execute(
                 """INSERT INTO audit_log
                    (user_id, username, action, entity_type, entity_summary,
                     before_json, after_json, created_at)
                    VALUES (NULL, %s, 'update', 'payout_paid', %s, %s, %s, %s)""",
-                (username, f"{stage} {int(year)}-{int(month):02d} {str(agent).strip()}",
-                 json.dumps({"paid": bool(existing)}), json.dumps({"paid": bool(paid)}), now),
+                (username, f"{stage} {int(year)}-{int(month):02d} {clean_agent}",
+                 json.dumps({"status": old_status}), json.dumps({"status": norm_status}), now),
             )
-    if not paid:
+    if norm_status == "unpaid":
         return None
-    if existing:
-        return {"agent": str(agent).strip(), "paid_by": existing["paid_by"] or "",
+    if existing and old_status == norm_status:
+        return {"agent": clean_agent, "status": old_status,
+                "paid_by": existing["paid_by"] or "",
                 "paid_at": existing["paid_at"] or ""}
-    return {"agent": str(agent).strip(), "paid_by": username, "paid_at": now}
+    return {"agent": clean_agent, "status": norm_status, "paid_by": username, "paid_at": now}
 
 
 # ── Factory rates ─────────────────────────────────────────────────────────────

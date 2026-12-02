@@ -7257,14 +7257,26 @@ def _build_commission_payload(year: int, month: int, agent_type: str):
                 "headers_t2": ["Agent Name", "Customer Name", "Invoice Date", "1st Payment Date", "Sales Price", "Accumulated EP Point", "Eligibility"],
                 "rows_t2": t2_rows
             },
-            "production_bonus": {
-                "headers_oum": ["Agent", "Total Sales", "Status", "Bonus Amount"],
-                "rows_oum": [],
-                "headers_ogm": ["Agent", "Total Sales", "Status", "Bonus Amount"],
-                "rows_ogm": [],
-                "headers_detail": ["Agent", "Customer", "Sales Price"],
-                "rows_detail": []
-            }
+            "production_bonus": (lambda: (
+                (lambda _d: {
+                    "headers_oum": (_d.get("headers") or {}).get("oum", ["Agent Name", "Role", "Team Sales Price", "Team Collected Payment", "Production Bonus"]),
+                    "rows_oum": _d.get("oum_summary", []),
+                    "headers_ogm": (_d.get("headers") or {}).get("ogm", []),
+                    "rows_ogm": _d.get("ogm_summary", []),
+                    "headers_detail": (_d.get("headers") or {}).get("detail", ["Agent Name", "Customer Name", "Invoice Number", "Package", "Invoice Date", "Collected Payment", "Sales Price", "Production Bonus"]),
+                    "rows_detail": _d.get("team_detail", []),
+                    "oum_members": _d.get("oum_members", {}),
+                })(build_commission_pack.fetch_internal_production_bonus(year) or {})
+                if int(month) >= 7 else {
+                    "headers_oum": ["Agent", "Total Sales", "Status", "Bonus Amount"],
+                    "rows_oum": [],
+                    "headers_ogm": ["Agent", "Total Sales", "Status", "Bonus Amount"],
+                    "rows_ogm": [],
+                    "headers_detail": ["Agent", "Customer", "Sales Price"],
+                    "rows_detail": [],
+                    "oum_members": {},
+                }
+            ))()
         }
 
         if True:
@@ -7459,7 +7471,7 @@ def _build_commission_payload(year: int, month: int, agent_type: str):
         # Production Bonus is always "Jan 1 through today" — not scoped to
         # whichever month tab is selected — so it isn't cached per month.
         out_prod_data = build_commission_pack.fetch_production_bonus(year)
-        prod_bonus = {"headers_oum": [], "rows_oum": [], "headers_ogm": [], "rows_ogm": [], "headers_detail": [], "rows_detail": []}
+        prod_bonus = {"headers_oum": [], "rows_oum": [], "headers_ogm": [], "rows_ogm": [], "headers_detail": [], "rows_detail": [], "oum_members": {}}
         if out_prod_data:
             pb_headers = out_prod_data.get("headers", {})
             prod_bonus = {
@@ -7468,7 +7480,8 @@ def _build_commission_payload(year: int, month: int, agent_type: str):
                 "headers_ogm": pb_headers.get("ogm", ["Agent", "Total Sales", "Status", "Bonus Amount"]),
                 "rows_ogm": out_prod_data.get("ogm_summary", []),
                 "headers_detail": pb_headers.get("detail", ["Agent", "Customer", "Sales Price"]),
-                "rows_detail": out_prod_data.get("team_detail", [])
+                "rows_detail": out_prod_data.get("team_detail", []),
+                "oum_members": out_prod_data.get("oum_members", {}),
             }
 
         agent_summary_rows = remove_agent_block(out_agent_summary.get(month, []), "Safwan")
@@ -8030,8 +8043,9 @@ def payout_paid_api():
         if not (2000 <= year <= 2100 and 1 <= month <= 12):
             return jsonify({"error": "year and month are required"}), 400
         agent = str(payload.get("agent") or "").strip()
+        status_val = payload.get("status") if "status" in payload else bool(payload.get("paid"))
         saved = db.save_payout_paid(year, month, str(payload.get("stage") or ""),
-                                    agent, bool(payload.get("paid")), user["username"])
+                                    agent, status_val, user["username"])
         return jsonify({"status": "success", "agent": agent, "mark": saved})
     except ValueError as e:
         return jsonify({"error": str(e)}), 400

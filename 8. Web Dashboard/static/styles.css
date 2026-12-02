@@ -1486,8 +1486,10 @@ body {
 
 /* Basic & NFP: clicking an agent shows their customers in Summary Agent by
    Customer below; the agent shown is highlighted. */
-.agent-summary-inline-table tr.summary-agent-clickable { cursor: pointer; }
-.agent-summary-inline-table tr.summary-agent-selected td {
+.agent-summary-inline-table tr.summary-agent-clickable,
+.dashboard-table tr.summary-agent-clickable { cursor: pointer; }
+.agent-summary-inline-table tr.summary-agent-selected td,
+.dashboard-table tr.summary-agent-selected td {
     background-color: #c7d2fe !important;
     font-weight: 600;
 }
@@ -1898,6 +1900,42 @@ body {
 }
 
 /* Paid / Unpaid toggle, Summary Agent Commission - Advance RM300. */
+/* Paid status dropdown on Summary Agent Commission / Award / Production Bonus. */
+.select-payout-paid {
+    background: #fff;
+    color: #475569;
+    border: 1px solid #cbd5e1;
+    border-radius: 5px;
+    padding: 3px 6px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    min-width: 132px;
+    max-width: 150px;
+}
+.select-payout-paid:hover { border-color: #94a3b8; }
+.select-payout-paid.status-paid {
+    background: #dcfce7;
+    color: #166534;
+    border-color: #86efac;
+}
+.select-payout-paid.status-clawback {
+    background: #fee2e2;
+    color: #991b1b;
+    border-color: #fca5a5;
+}
+.select-payout-paid.status-clawback_collected {
+    background: #dcfce7;
+    color: #166534;
+    border-color: #86efac;
+}
+.select-payout-paid:disabled { opacity: 0.6; cursor: wait; }
+.select-payout-paid option {
+    background: #fff;
+    color: #0f172a;
+    font-weight: 600;
+}
+
 .btn-payout-paid {
     background: #fff;
     color: #64748b;

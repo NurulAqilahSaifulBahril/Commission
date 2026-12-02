@@ -1627,6 +1627,20 @@ def fetch_production_bonus(year: int):
         return None
 
 
+def fetch_internal_production_bonus(year: int):
+    """Internal Production Bonus from July onwards (Sunny Tan SDM & Chan Jia Wei BSM)."""
+    pb_path = REPO_ROOT / "5. Production Bonus" / "3. Python Script" / "full_outsource_Production_Bonus.py"
+    if not pb_path.is_file():
+        print(f"  Production Bonus script not found: {pb_path}")
+        return None
+    try:
+        pb = _load_module("out_production_bonus", pb_path)
+        return pb.build_internal_report(year)
+    except Exception as e:
+        print(f"  Warning: Internal Production Bonus fetch failed: {e}")
+        return None
+
+
 # ---------------------------------------------------------------------------
 # Summary table builders
 # ---------------------------------------------------------------------------
@@ -2189,24 +2203,36 @@ def payout_paid_lookup(year: int, month: int, stage: str):
     except Exception as exc:
         print(f"  [warn] Paid marks unavailable: {exc}")
         return None
-    keys = set()
+    labels = {
+        "unpaid": "Unpaid",
+        "paid": "Paid",
+        "clawback": "Clawback",
+        "clawback_collected": "Clawback Collected",
+    }
+    by_key = {}
     for key, mark in marks.items():
-        keys.add(_k(key))
+        st = labels.get(str(mark.get("status") or "paid").strip().lower(), "Paid")
+        if _k(key):
+            by_key[_k(key)] = st
         for name in (mark.get("agent"), key):
             try:
-                keys.add(_k(_agent_names.resolve(name)))
+                rk = _k(_agent_names.resolve(name))
+                if rk:
+                    by_key[rk] = st
             except Exception:
                 pass
-    keys.discard("")
 
-    def is_paid(agent) -> bool:
-        if _k(agent) in keys:
-            return True
+    def paid_label(agent) -> str:
+        if _k(agent) in by_key:
+            return by_key[_k(agent)]
         try:
-            return _k(_agent_names.resolve(agent)) in keys
+            rk = _k(_agent_names.resolve(agent))
+            if rk in by_key:
+                return by_key[rk]
         except Exception:
-            return False
-    return is_paid
+            pass
+        return "Unpaid"
+    return paid_label
 
 
 # ---------------------------------------------------------------------------
@@ -6099,26 +6125,32 @@ def build_commission_excel(
                         curr_row = write_block(ws, curr_row + 1, None,
                                                ["No.", "Agent"] + [f"Advance RM300 (RM) - {_mon(ym)}" for ym in yms]
                                                + ["Remarks"], t1, total_row_fill=advance_total_fill)
-                        # Paid / Unpaid as marked on the dashboard's Summary
+                        # Paid status as marked on the dashboard's Summary
                         # Agent Commission - Advance RM300 (user, 2026-12-01).
-                        is_paid = payout_paid_lookup(year, m, "advance")
+                        paid_status = payout_paid_lookup(year, m, "advance")
                         t2 = [[no, a, f"{sum(by_agent[a].values()):,.2f}",
-                               ("Paid" if is_paid(a) else "Unpaid") if is_paid else "-", ""]
+                               paid_status(a) if paid_status else "-", ""]
                               for no, a in enumerate(agents, start=1)]
                         n_paid = sum(1 for r in t2 if r[3] == "Paid")
                         t2.append(["Total", "", f"{sum(sum(v.values()) for v in by_agent.values()):,.2f}",
-                                   f"{n_paid} of {len(agents)} paid" if is_paid else "", ""])
+                                   f"{n_paid} of {len(agents)} paid" if paid_status else "", ""])
                         t2_start = curr_row
                         curr_row = write_block(ws, curr_row, None,
                                                ["No.", "Agent", "Commission (RM)", "Paid", "Remarks"], t2,
                                                total_row_fill=advance_total_fill)
-                        # Paid in green, like the dashboard button.
+                        # Colour-coded like the dashboard dropdown.
+                        status_styles = {
+                            "Paid": ("DCFCE7", "166534"),
+                            "Clawback": ("FEE2E2", "991B1B"),
+                            "Clawback Collected": ("DCFCE7", "166534"),
+                        }
                         for rr in range(t2_start, curr_row):
                             c = ws.cell(row=rr, column=4)
-                            if c.value == "Paid":
-                                c.fill = PatternFill("solid", fgColor="DCFCE7")
-                                c.font = Font(bold=True, color="166534")
-                            if c.value in ("Paid", "Unpaid"):
+                            if c.value in status_styles:
+                                bg, fg = status_styles[c.value]
+                                c.fill = PatternFill("solid", fgColor=bg)
+                                c.font = Font(bold=True, color=fg)
+                            if c.value in ("Paid", "Unpaid", "Clawback", "Clawback Collected"):
                                 c.alignment = Alignment(horizontal="center", vertical="center")
                 if stage == "balance":
                     # Three independent lists under the table, side by side,

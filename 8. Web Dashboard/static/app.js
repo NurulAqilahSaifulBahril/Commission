@@ -79,6 +79,10 @@ document.addEventListener("DOMContentLoaded", () => {
         detailAgentKey: "",
         // ANP: the agent clicked in its Summary Agent Commission ("" = none).
         selectedAnpAgent: "",
+        // EGA/ESA Award: the agent clicked in Summary Agent Award ("" = none).
+        selectedEgaAgent: "",
+        // Production Bonus: the OUM clicked in Production Bonus Summary ("" = none).
+        selectedPbAgent: "",
         filters: {
             search: "",
             // "all" | "advance" (RM300 tranche payable this month) | "balance"
@@ -1200,14 +1204,37 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function mergeProductionBonusSections(internalPb, outsourcePb) {
         if (!internalPb && !outsourcePb) return outsourcePb || internalPb || null;
+        const outHeaders = outsourcePb?.headers_oum || [];
+        const intHeaders = internalPb?.headers_oum || [];
+        const outRows = outsourcePb?.rows_oum || [];
+        const intRowsRaw = internalPb?.rows_oum || [];
+        // When both Outsource (6-col) and Internal (5-col) rows exist, map
+        // Internal rows into Outsource's column layout so All Agents stays aligned.
+        let intRowsAligned = intRowsRaw;
+        if (outHeaders.length && intHeaders.length && outHeaders.length !== intHeaders.length) {
+            const idx = (hs, needle) => hs.findIndex(h => String(h || "").toLowerCase().includes(needle));
+            const iName = Math.max(0, idx(intHeaders, "agent"));
+            const iColl = idx(intHeaders, "collected");
+            const iBonus = idx(intHeaders, "production bonus");
+            intRowsAligned = intRowsRaw.map(r => outHeaders.map(h => {
+                const hl = String(h || "").toLowerCase();
+                if (hl.includes("personal")) return "-";
+                if (hl.includes("name") || hl.includes("agent")) return r[iName] ?? "-";
+                if (hl.includes("team total") || hl.includes("collected")) return iColl !== -1 ? (r[iColl] ?? "-") : "-";
+                if (hl.includes("qualified")) return "Yes";
+                if (hl.includes("production bonus") || hl.includes("bonus")) return iBonus !== -1 ? (r[iBonus] ?? "-") : "-";
+                return "-";
+            }));
+        }
         return {
-            headers_oum: outsourcePb?.headers_oum || internalPb?.headers_oum || ["Agent", "Total Sales", "Status", "Bonus Amount"],
+            headers_oum: (outHeaders.length ? outHeaders : intHeaders) || ["Agent", "Total Sales", "Status", "Bonus Amount"],
             // Outsource rows first, as in mergeEgaEsaSections.
-            rows_oum: [...(outsourcePb?.rows_oum || []), ...(internalPb?.rows_oum || [])],
+            rows_oum: [...outRows, ...intRowsAligned],
             headers_ogm: outsourcePb?.headers_ogm || internalPb?.headers_ogm || ["Agent", "Total Sales", "Status", "Bonus Amount"],
             rows_ogm: [...(outsourcePb?.rows_ogm || []), ...(internalPb?.rows_ogm || [])],
-            headers_detail: outsourcePb?.headers_detail || internalPb?.headers_detail || ["Agent", "Customer", "Sales Price"],
-            rows_detail: [...(outsourcePb?.rows_detail || []), ...(internalPb?.rows_detail || [])]
+            headers_detail: (outsourcePb?.headers_detail?.length ? outsourcePb.headers_detail : internalPb?.headers_detail) || ["Agent", "Customer", "Sales Price"],
+            rows_detail: [...(outsourcePb?.rows_detail || []), ...(internalPb?.rows_detail || [])],
+            oum_members: Object.assign({}, internalPb?.oum_members || {}, outsourcePb?.oum_members || {}),
         };
     }
 
@@ -4956,8 +4983,8 @@ modalPackageType.value = defaults.pkg || "-";
             const thPaid = document.createElement("th");
             thPaid.textContent = "Paid";
             thPaid.style.textAlign = "center";
-            thPaid.style.width = "80px";
-            thPaid.title = "Click to mark the agent's RM 300 advance Paid; click again for Unpaid.";
+            thPaid.style.width = "145px";
+            thPaid.title = "Select payout status (Unpaid, Paid, Clawback, Clawback Collected).";
             trHead.appendChild(thPaid);
             loadPayoutPaid("advance");
         }
@@ -5190,18 +5217,7 @@ modalPackageType.value = defaults.pkg || "-";
                 const paidName = String(fullAgentNames[ri] || "");
                 const paidKey = paidName.toLowerCase().split(/\s+/).filter(Boolean).join(" ");
                 if (paidKey && !/total|summary|grand/.test(paidKey)) {
-                    const btn = document.createElement("button");
-                    btn.type = "button";
-                    btn.className = "btn-payout-paid";
-                    btn.dataset.paidKey = paidKey;
-                    btn.dataset.paidAgent = paidName;
-                    paintPaidButton(btn);
-                    btn.addEventListener("click", (e) => {
-                        e.preventDefault();
-                        e.stopPropagation();   // not the row's show-customers click
-                        togglePayoutPaid(btn, "advance");
-                    });
-                    tdPaid.appendChild(btn);
+                    tdPaid.appendChild(createPayoutPaidSelect(paidName, "advance"));
                 } else {
                     tdPaid.textContent = "-";
                 }
@@ -5246,8 +5262,15 @@ modalPackageType.value = defaults.pkg || "-";
     }
 
     // ------------------------------------------------------------------
-    // Paid / Unpaid marks (Summary Agent Commission - Advance RM300)
+    // Paid status dropdown (Summary Agent Commission / Award / Bonus)
     // ------------------------------------------------------------------
+    const PAYOUT_PAID_OPTIONS = [
+        { value: "unpaid", label: "Unpaid" },
+        { value: "paid", label: "Paid" },
+        { value: "clawback", label: "Clawback" },
+        { value: "clawback_collected", label: "Clawback Collected" },
+    ];
+    const PAYOUT_PAID_LABELS = Object.fromEntries(PAYOUT_PAID_OPTIONS.map(o => [o.value, o.label]));
     // One month and stage at a time: { id: "2026-11-advance", marks, loading }.
     let payoutPaid = { id: "", marks: {}, loading: false };
 
@@ -5255,7 +5278,7 @@ modalPackageType.value = defaults.pkg || "-";
         return `${state.activeYear}-${parseInt(state.activeMonth)}-${stage}`;
     }
 
-    /** Loads the month's marks once, then repaints the buttons already on
+    /** Loads the month's marks once, then repaints the controls already on
      *  screen -- no redraw, so nothing the user is looking at moves. */
     function loadPayoutPaid(stage) {
         const id = payoutPaidId(stage);
@@ -5270,36 +5293,38 @@ modalPackageType.value = defaults.pkg || "-";
             .finally(() => {
                 if (payoutPaid.id !== id) return;
                 payoutPaid.loading = false;
-                document.querySelectorAll(".btn-payout-paid").forEach(paintPaidButton);
+                document.querySelectorAll(".select-payout-paid").forEach(paintPaidControl);
             });
     }
 
-    function paintPaidButton(btn) {
-        const mark = payoutPaid.marks[btn.dataset.paidKey];
-        btn.disabled = payoutPaid.loading;
-        btn.classList.toggle("is-paid", !!mark);
-        btn.textContent = payoutPaid.loading ? "…" : (mark ? "✓ Paid" : "Unpaid");
+    function paintPaidControl(sel) {
+        const mark = payoutPaid.marks[sel.dataset.paidKey];
+        const status = mark ? (mark.status || "paid") : "unpaid";
+        sel.disabled = payoutPaid.loading;
+        sel.value = status;
+        sel.classList.remove("status-unpaid", "status-paid", "status-clawback", "status-clawback_collected");
+        sel.classList.add(`status-${status}`);
         // paid_at is stored in UTC; shown in the viewer's local time.
         const when = mark && mark.paid_at && !isNaN(new Date(mark.paid_at))
             ? new Date(mark.paid_at).toLocaleString("en-MY", { day: "numeric", month: "short", year: "numeric",
                                                               hour: "2-digit", minute: "2-digit" }) : "";
-        btn.title = mark
-            ? `Paid — marked by ${mark.paid_by || "?"}${when ? " on " + when : ""}. Click to set Unpaid.`
-            : "Unpaid. Click to mark Paid.";
+        const label = PAYOUT_PAID_LABELS[status] || status;
+        sel.title = mark
+            ? `${label} — marked by ${mark.paid_by || "?"}${when ? " on " + when : ""}.`
+            : "Unpaid — select status.";
     }
 
-    function togglePayoutPaid(btn, stage) {
-        if (payoutPaid.loading || btn.disabled) return;
+    function savePayoutPaidStatus(sel, stage, newStatus) {
+        if (payoutPaid.loading) return;
         const id = payoutPaid.id;
-        const key = btn.dataset.paidKey;
-        const paid = !payoutPaid.marks[key];
-        btn.disabled = true;
+        const key = sel.dataset.paidKey;
+        sel.disabled = true;
         fetch("/api/payout-paid", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
                 year: state.activeYear, month: parseInt(state.activeMonth), stage,
-                agent: btn.dataset.paidAgent, paid,
+                agent: sel.dataset.paidAgent, status: newStatus,
             }),
         })
             .then(r => r.json().then(d => ({ ok: r.ok, d })))
@@ -5309,12 +5334,37 @@ modalPackageType.value = defaults.pkg || "-";
                 if (d.mark) payoutPaid.marks[key] = d.mark;
                 else delete payoutPaid.marks[key];
             })
-            .catch(err => alert("Could not save Paid: " + err.message))
+            .catch(err => alert("Could not save Paid status: " + err.message))
             .finally(() => {
-                document.querySelectorAll(".btn-payout-paid").forEach(b => {
-                    if (b.dataset.paidKey === key) paintPaidButton(b);
+                document.querySelectorAll(".select-payout-paid").forEach(el => {
+                    if (el.dataset.paidKey === key) paintPaidControl(el);
                 });
             });
+    }
+
+    function createPayoutPaidSelect(agentName, stage) {
+        const cleanName = String(agentName || "").trim();
+        const paidKey = cleanName.toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+        const sel = document.createElement("select");
+        sel.className = "select-payout-paid";
+        sel.dataset.paidKey = paidKey;
+        sel.dataset.paidAgent = cleanName;
+        PAYOUT_PAID_OPTIONS.forEach(({ value, label }) => {
+            const opt = document.createElement("option");
+            opt.value = value;
+            opt.textContent = label;
+            sel.appendChild(opt);
+        });
+        paintPaidControl(sel);
+        // Stop propagation so interacting with the dropdown does not toggle
+        // the parent agent row's customer table below.
+        sel.addEventListener("click", (e) => e.stopPropagation());
+        sel.addEventListener("mousedown", (e) => e.stopPropagation());
+        sel.addEventListener("change", (e) => {
+            e.stopPropagation();
+            savePayoutPaidStatus(sel, stage, sel.value);
+        });
+        return sel;
     }
 
     // ------------------------------------------------------------------
@@ -6705,7 +6755,7 @@ modalPackageType.value = defaults.pkg || "-";
             <th class="numeric">Collected Payment</th>
             <th class="numeric anp-highlight-header">EP Point</th>
             <th class="numeric anp-highlight-header">Commission Price</th>
-            <th style="text-align:center;width:80px;" title="Click to mark the agent's ANP commission Paid; click again for Unpaid.">Paid</th>
+            <th style="text-align:center;width:145px;" title="Select payout status (Unpaid, Paid, Clawback, Clawback Collected).">Paid</th>
         </tr></thead>`;
         loadPayoutPaid("anp");
         const tbody = document.createElement("tbody");
@@ -6741,18 +6791,7 @@ modalPackageType.value = defaults.pkg || "-";
             const paidName = String(agent || "");
             const paidKey = paidName.toLowerCase().split(/\s+/).filter(Boolean).join(" ");
             if (paidKey && !/total|summary|grand/.test(paidKey)) {
-                const btn = document.createElement("button");
-                btn.type = "button";
-                btn.className = "btn-payout-paid";
-                btn.dataset.paidKey = paidKey;
-                btn.dataset.paidAgent = paidName;
-                paintPaidButton(btn);
-                btn.addEventListener("click", (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();   // not the row's show-customers click
-                    togglePayoutPaid(btn, "anp");
-                });
-                tdPaid.appendChild(btn);
+                tdPaid.appendChild(createPayoutPaidSelect(paidName, "anp"));
             } else {
                 tdPaid.textContent = "-";
             }
@@ -7040,10 +7079,29 @@ modalPackageType.value = defaults.pkg || "-";
 
         const matchingAgents = new Set(matchingDetailRows.map(row => agentIdx !== -1 && row[agentIdx] ? String(row[agentIdx]).trim().toLowerCase() : ""));
 
+        const oumMembersMap = bonusData.oum_members || {};
+        const oumMemberSet = (oumKey) => {
+            const k = String(oumKey || "").trim().toLowerCase();
+            const list = oumMembersMap[k];
+            if (Array.isArray(list) && list.length) {
+                return new Set(list.map(x => String(x || "").trim().toLowerCase()).filter(Boolean));
+            }
+            // Fallback when serving a cached payload built before oum_members existed:
+            // match the OUM key itself and each "/"-separated alias.
+            const set = new Set([k]);
+            k.split("/").forEach(p => { const s = p.trim(); if (s) set.add(s); });
+            return set;
+        };
+
         const searchQuery = state.filters.search;
         const matchesAgentSearch = (agentVal) => {
             if (!searchQuery) return true;
-            return matchesSearch(agentVal, "") || matchingAgents.has(agentVal);
+            if (matchesSearch(agentVal, "") || matchingAgents.has(agentVal)) return true;
+            const members = oumMemberSet(agentVal);
+            for (const m of members) {
+                if (matchingAgents.has(m)) return true;
+            }
+            return false;
         };
 
         // Filter summary tables by matching agents
@@ -7104,14 +7162,40 @@ modalPackageType.value = defaults.pkg || "-";
             }
         }
 
-        let totalDisplayedRows = oumRows.length + ogmRows.length + matchingDetailRows.length;
-        rowCount.textContent = `${totalDisplayedRows} total rows`;
+        const oumKeys = oumRows
+            .map(row => (row[0] ? String(row[0]).trim().toLowerCase() : ""))
+            .filter(k => k && !k.includes("total") && !k.includes("summary") && !k.includes("grand"));
+        const picked = String(state.selectedPbAgent || "").toLowerCase().trim();
+        let shownKey = picked && oumKeys.includes(picked) ? picked : "";
+        if (!shownKey && oumKeys.length === 1) shownKey = oumKeys[0];
 
-        if (totalDisplayedRows === 0) {
+        const selectedDetailRows = shownKey
+            ? matchingDetailRows.filter(row => {
+                const ag = agentIdx !== -1 && row[agentIdx] ? String(row[agentIdx]).trim().toLowerCase() : "";
+                if (!ag) return false;
+                const members = oumMemberSet(shownKey);
+                if (members.has(ag)) return true;
+                const resolved = resolveAgentName(ag).trim().toLowerCase();
+                return members.has(resolved);
+            })
+            : [];
+
+        let totalDisplayedRows = oumRows.length + ogmRows.length + selectedDetailRows.length;
+        rowCount.textContent = shownKey
+            ? `${totalDisplayedRows} total rows`
+            : `${oumRows.length + ogmRows.length} rows`;
+
+        if (oumRows.length + ogmRows.length + matchingDetailRows.length === 0) {
             noDataView.classList.remove("hidden");
             return;
         } else {
             noDataView.classList.add("hidden");
+        }
+
+        const hint = document.getElementById("tableHeaderHint");
+        if (hint && oumKeys.length) {
+            hint.textContent = "Click an agent in Production Bonus Summary below to see their customers.";
+            hint.style.display = "";
         }
 
         // Build wrapper
@@ -7124,7 +7208,30 @@ modalPackageType.value = defaults.pkg || "-";
 
         // Table 1: OUM Production Bonus Summary
         if (oumRows.length > 0) {
-            wrapper.appendChild(createBonusSubTable("Production Bonus Summary", bonusData.headers_oum, oumRows));
+            wrapper.appendChild(createBonusSubTable(
+                "Production Bonus Summary",
+                bonusData.headers_oum,
+                oumRows,
+                new Set(),
+                {
+                    selectable: true,
+                    shownKey,
+                    paidStage: "production_bonus",
+                    paidAfterHeader: "production bonus",
+                    paidTitle: "Click to mark the agent's Production Bonus Paid; click again for Unpaid.",
+                    onSelect: (clickedKey) => {
+                        const opening = clickedKey !== shownKey;
+                        state.selectedPbAgent = opening ? clickedKey : "";
+                        renderActiveSection();
+                        if (opening) {
+                            const target = tableContainer.querySelector(".pb-customer-detail-section");
+                            if (target && target.scrollIntoView) {
+                                target.scrollIntoView({ behavior: "smooth", block: "start" });
+                            }
+                        }
+                    }
+                }
+            ));
         }
 
         // Table 2: OGM Production Bonus Summary
@@ -7132,24 +7239,48 @@ modalPackageType.value = defaults.pkg || "-";
             wrapper.appendChild(createBonusSubTable("OGM Production Bonus Summary", bonusData.headers_ogm, ogmRows));
         }
 
-        // Table 3: Team Sales Details, with a Remarks column for the invoices
-        // that collected more than they were worth.
-        if (matchingDetailRows.length > 0) {
-            if (pbRefunds === null) loadPbRefunds(() => renderActiveSection());
-            const detailHeadersWithRemarks = detailHeaders.concat(["Remarks"]);
-            const collectedIdx = detailHeaders.findIndex(
-                h => String(h).toLowerCase().trim() === "collected payment");
-            const detailRowsWithRemarks = matchingDetailRows.map(r => {
-                const out = r.slice();
-                if (collectedIdx !== -1) out[collectedIdx] = pbPaymentsLinkHtml(detailHeaders, r);
-                return out.concat([pbRefundCellHtml(detailHeaders, r)]);
-            });
-            const detailTable = createBonusSubTable(
-                "Production Bonus Summary by customer", detailHeadersWithRemarks, detailRowsWithRemarks);
-            wirePbRefundCells(detailTable);
-            wirePbPaymentLinks(detailTable);
-            fillPbRefundBankHints(detailTable);
-            wrapper.appendChild(detailTable);
+        // Table 3: Team Sales Details for the clicked OUM, with a Remarks column
+        // for the invoices that collected more than they were worth.
+        if (shownKey) {
+            const shownRow = oumRows.find(r => (r[0] ? String(r[0]).trim().toLowerCase() : "") === shownKey);
+            const shownName = shownRow ? String(shownRow[0]).trim() : shownKey;
+            const detailTitle = `Production Bonus Summary by customer — ${resolveAgentName(shownName)}`;
+            if (selectedDetailRows.length > 0) {
+                if (pbRefunds === null) loadPbRefunds(() => renderActiveSection());
+                const detailHeadersWithRemarks = detailHeaders.concat(["Remarks"]);
+                const collectedIdx = detailHeaders.findIndex(
+                    h => String(h).toLowerCase().trim() === "collected payment");
+                const detailRowsWithRemarks = selectedDetailRows.map(r => {
+                    const out = r.slice();
+                    if (collectedIdx !== -1) out[collectedIdx] = pbPaymentsLinkHtml(detailHeaders, r);
+                    return out.concat([pbRefundCellHtml(detailHeaders, r)]);
+                });
+                const detailTable = createBonusSubTable(
+                    detailTitle, detailHeadersWithRemarks, detailRowsWithRemarks);
+                detailTable.classList.add("pb-customer-detail-section");
+                wirePbRefundCells(detailTable);
+                wirePbPaymentLinks(detailTable);
+                fillPbRefundBankHints(detailTable);
+                wrapper.appendChild(detailTable);
+            } else {
+                const emptySub = document.createElement("div");
+                emptySub.className = "bonus-sub-section pb-customer-detail-section";
+                emptySub.style.display = "flex";
+                emptySub.style.flexDirection = "column";
+                emptySub.style.gap = "8px";
+                const eh4 = document.createElement("h4");
+                eh4.textContent = detailTitle;
+                eh4.style.fontFamily = "'Outfit', sans-serif";
+                eh4.style.fontSize = "19px";
+                eh4.style.fontWeight = "700";
+                eh4.style.color = "#1e293b";
+                emptySub.appendChild(eh4);
+                const p = document.createElement("p");
+                p.textContent = "No customer records found for this agent.";
+                p.style.cssText = "color:var(--text-muted);font-size:13px;margin:0;";
+                emptySub.appendChild(p);
+                wrapper.appendChild(emptySub);
+            }
         }
 
         tableContainer.appendChild(wrapper);
@@ -7341,7 +7472,8 @@ modalPackageType.value = defaults.pkg || "-";
         tableContainer.appendChild(wrapper);
     }
 
-    function createBonusSubTable(title, headers, rows, captains = new Set()) {
+    function createBonusSubTable(title, headers, rows, captains = new Set(), options = {}) {
+        const opts = options || {};
         const subWrapper = document.createElement("div");
         subWrapper.className = "bonus-sub-section";
         subWrapper.style.display = "flex";
@@ -7387,15 +7519,32 @@ modalPackageType.value = defaults.pkg || "-";
         table.className = "dashboard-table";
 
         // Head
+        const paidStage = opts.paidStage || "";
+        const paidAfterIdx = paidStage && opts.paidAfterHeader
+            ? headers.findIndex(h => String(h || "").toLowerCase().trim().includes(opts.paidAfterHeader))
+            : -1;
+        if (paidStage) loadPayoutPaid(paidStage);
+
+        const makePaidTh = () => {
+            const thPaid = document.createElement("th");
+            thPaid.textContent = "Paid";
+            thPaid.style.textAlign = "center";
+            thPaid.style.width = "145px";
+            thPaid.title = "Select payout status (Unpaid, Paid, Clawback, Clawback Collected).";
+            return thPaid;
+        };
+
         const thead = document.createElement("thead");
         const trHead = document.createElement("tr");
-        headers.forEach(h => {
+        headers.forEach((h, hi) => {
             const th = document.createElement("th");
             th.textContent = h;
             if (isNumericHeader(h)) th.classList.add("numeric");
             else if (isDateHeader(h)) th.classList.add("date");
             trHead.appendChild(th);
+            if (paidStage && hi === paidAfterIdx) trHead.appendChild(makePaidTh());
         });
+        if (paidStage && paidAfterIdx === -1) trHead.appendChild(makePaidTh());
         thead.appendChild(trHead);
         table.appendChild(thead);
 
@@ -7432,9 +7581,10 @@ modalPackageType.value = defaults.pkg || "-";
             
             let rowClass = "";
             const cleanAgentName = agentName.replace("*", "").trim().toLowerCase();
+            const isTotalRow = cleanAgentName.includes("total") || cleanAgentName.includes("summary") || cleanAgentName.includes("grand");
             if (captains.has(cleanAgentName) || agentName.includes("*")) {
                 rowClass = "captain-bg";
-            } else if (cleanAgentName.includes("total") || cleanAgentName.includes("summary") || cleanAgentName.toLowerCase().includes("grand")) {
+            } else if (isTotalRow) {
                 rowClass = "total-bg";
             } else if (title.includes("OGM")) {
                 rowClass = "ogm-bg";
@@ -7446,6 +7596,29 @@ modalPackageType.value = defaults.pkg || "-";
             if (rowClass) {
                 trRow.className = rowClass;
             }
+            if (opts.selectable && cleanAgentName && !isTotalRow) {
+                trRow.classList.add("summary-agent-clickable");
+                if (cleanAgentName === opts.shownKey) trRow.classList.add("summary-agent-selected");
+                trRow.title = cleanAgentName === opts.shownKey
+                    ? "Click to hide this agent's customers"
+                    : "Click to show this agent's customers below";
+                trRow.addEventListener("click", () => {
+                    if (typeof opts.onSelect === "function") opts.onSelect(cleanAgentName);
+                });
+            }
+
+            const makePaidTd = () => {
+                const tdPaid = document.createElement("td");
+                tdPaid.style.textAlign = "center";
+                tdPaid.style.verticalAlign = "middle";
+                const paidKey = agentName.toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+                if (paidKey && !isTotalRow) {
+                    tdPaid.appendChild(createPayoutPaidSelect(agentName, paidStage));
+                } else {
+                    tdPaid.textContent = "-";
+                }
+                return tdPaid;
+            };
             
             row.forEach((cellVal, cellIdx) => {
                 const td = document.createElement("td");
@@ -7516,7 +7689,9 @@ modalPackageType.value = defaults.pkg || "-";
                     }
                 }
                 trRow.appendChild(td);
+                if (paidStage && cellIdx === paidAfterIdx) trRow.appendChild(makePaidTd());
             });
+            if (paidStage && paidAfterIdx === -1) trRow.appendChild(makePaidTd());
             tbody.appendChild(trRow);
         });
         table.appendChild(tbody);
@@ -7609,14 +7784,36 @@ modalPackageType.value = defaults.pkg || "-";
         totalCustomers.textContent = visibleCustomers.size;
         renderSectionTotalCards();
 
-        let totalDisplayedRows = t1Rows.length + matchingT2Rows.length;
-        rowCount.textContent = `${totalDisplayedRows} total rows`;
+        const t1AgentKeys = t1Rows
+            .map(row => (row[0] ? String(row[0]).trim().toLowerCase() : ""))
+            .filter(k => k && !k.includes("total") && !k.includes("summary") && !k.includes("grand"));
+        const picked = String(state.selectedEgaAgent || "").toLowerCase().trim();
+        let shownKey = picked && t1AgentKeys.includes(picked) ? picked : "";
+        if (!shownKey && t1AgentKeys.length === 1) shownKey = t1AgentKeys[0];
 
-        if (totalDisplayedRows === 0) {
+        const selectedT2Rows = shownKey
+            ? matchingT2Rows.filter(row => {
+                const ag = agentIdx !== -1 && row[agentIdx] ? String(row[agentIdx]).trim().toLowerCase() : "";
+                return ag === shownKey;
+            })
+            : [];
+
+        let totalDisplayedRows = t1Rows.length + selectedT2Rows.length;
+        rowCount.textContent = shownKey
+            ? `${totalDisplayedRows} total rows`
+            : `${t1Rows.length} rows`;
+
+        if (t1Rows.length + matchingT2Rows.length === 0) {
             noDataView.classList.remove("hidden");
             return;
         } else {
             noDataView.classList.add("hidden");
+        }
+
+        const hint = document.getElementById("tableHeaderHint");
+        if (hint && t1AgentKeys.length) {
+            hint.textContent = "Click an agent in Summary Agent Award below to see their customers.";
+            hint.style.display = "";
         }
 
         const wrapper = document.createElement("div");
@@ -7627,16 +7824,47 @@ modalPackageType.value = defaults.pkg || "-";
         wrapper.style.padding = "24px";
 
         if (t1Rows.length > 0) {
-            wrapper.appendChild(createEgaEsaSubTable("Summary Agent Award", egaData.headers_t1, t1Rows));
+            wrapper.appendChild(createEgaEsaSubTable(
+                "Summary Agent Award",
+                egaData.headers_t1,
+                t1Rows,
+                { selectable: true, shownKey, paidStage: "ega_esa" }
+            ));
         }
-        if (matchingT2Rows.length > 0) {
-            wrapper.appendChild(createEgaEsaSubTable("Summary Agent Award by Customer", egaData.headers_t2, matchingT2Rows));
+        if (shownKey) {
+            const shownRow = t1Rows.find(r => (r[0] ? String(r[0]).trim().toLowerCase() : "") === shownKey);
+            const shownName = shownRow ? String(shownRow[0]).trim() : shownKey;
+            const detailTitle = `Summary Agent Award by Customer — ${resolveAgentName(shownName)}`;
+            if (selectedT2Rows.length > 0) {
+                const detailSub = createEgaEsaSubTable(detailTitle, egaData.headers_t2, selectedT2Rows);
+                detailSub.classList.add("ega-customer-detail-section");
+                wrapper.appendChild(detailSub);
+            } else {
+                const emptySub = document.createElement("div");
+                emptySub.className = "bonus-sub-section ega-customer-detail-section";
+                emptySub.style.display = "flex";
+                emptySub.style.flexDirection = "column";
+                emptySub.style.gap = "8px";
+                const eh4 = document.createElement("h4");
+                eh4.textContent = detailTitle;
+                eh4.style.fontFamily = "'Outfit', sans-serif";
+                eh4.style.fontSize = "19px";
+                eh4.style.fontWeight = "700";
+                eh4.style.color = "#1e293b";
+                emptySub.appendChild(eh4);
+                const p = document.createElement("p");
+                p.textContent = "No customer records found for this agent.";
+                p.style.cssText = "color:var(--text-muted);font-size:13px;margin:0;";
+                emptySub.appendChild(p);
+                wrapper.appendChild(emptySub);
+            }
         }
 
         tableContainer.appendChild(wrapper);
     }
 
-    function createEgaEsaSubTable(title, headers, rows) {
+    function createEgaEsaSubTable(title, headers, rows, options) {
+        const opts = options || {};
         const subWrapper = document.createElement("div");
         subWrapper.className = "bonus-sub-section";
         subWrapper.style.display = "flex";
@@ -7655,15 +7883,32 @@ modalPackageType.value = defaults.pkg || "-";
         table.className = "dashboard-table";
 
         // Head
+        const paidStage = opts.paidStage || "";
+        const eligColIdx = paidStage
+            ? headers.findIndex(h => String(h || "").toLowerCase().includes("eligib"))
+            : -1;
+        if (paidStage) loadPayoutPaid(paidStage);
+
+        const makePaidTh = () => {
+            const thPaid = document.createElement("th");
+            thPaid.textContent = "Paid";
+            thPaid.style.textAlign = "center";
+            thPaid.style.width = "145px";
+            thPaid.title = "Select payout status (Unpaid, Paid, Clawback, Clawback Collected).";
+            return thPaid;
+        };
+
         const thead = document.createElement("thead");
         const trHead = document.createElement("tr");
-        headers.forEach(h => {
+        headers.forEach((h, hi) => {
             const th = document.createElement("th");
             th.textContent = h;
             if (isNumericHeader(h)) th.classList.add("numeric");
             else if (isDateHeader(h)) th.classList.add("date");
             trHead.appendChild(th);
+            if (paidStage && hi === eligColIdx) trHead.appendChild(makePaidTh());
         });
+        if (paidStage && eligColIdx === -1) trHead.appendChild(makePaidTh());
         thead.appendChild(trHead);
         table.appendChild(thead);
 
@@ -7676,7 +7921,8 @@ modalPackageType.value = defaults.pkg || "-";
             
             let rowClass = "";
             const cleanAgentName = agentName.toLowerCase();
-            if (cleanAgentName.includes("total") || cleanAgentName.includes("summary") || cleanAgentName.includes("grand")) {
+            const isTotalRow = cleanAgentName.includes("total") || cleanAgentName.includes("summary") || cleanAgentName.includes("grand");
+            if (isTotalRow) {
                 rowClass = "total-bg";
             } else {
                 rowClass = getRowClass(agentName, isOutsource);
@@ -7684,6 +7930,37 @@ modalPackageType.value = defaults.pkg || "-";
             if (rowClass) {
                 trRow.className = rowClass;
             }
+            if (opts.selectable && cleanAgentName && !isTotalRow) {
+                trRow.classList.add("summary-agent-clickable");
+                if (cleanAgentName === opts.shownKey) trRow.classList.add("summary-agent-selected");
+                trRow.title = cleanAgentName === opts.shownKey
+                    ? "Click to hide this agent's customers"
+                    : "Click to show this agent's customers below";
+                trRow.addEventListener("click", () => {
+                    const opening = cleanAgentName !== opts.shownKey;
+                    state.selectedEgaAgent = opening ? cleanAgentName : "";
+                    renderActiveSection();
+                    if (opening) {
+                        const target = tableContainer.querySelector(".ega-customer-detail-section");
+                        if (target && target.scrollIntoView) {
+                            target.scrollIntoView({ behavior: "smooth", block: "start" });
+                        }
+                    }
+                });
+            }
+
+            const makePaidTd = () => {
+                const tdPaid = document.createElement("td");
+                tdPaid.style.textAlign = "center";
+                tdPaid.style.verticalAlign = "middle";
+                const paidKey = agentName.toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+                if (paidKey && !isTotalRow) {
+                    tdPaid.appendChild(createPayoutPaidSelect(agentName, paidStage));
+                } else {
+                    tdPaid.textContent = "-";
+                }
+                return tdPaid;
+            };
             
             row.forEach((cellVal, cellIdx) => {
                 const td = document.createElement("td");
@@ -7699,7 +7976,9 @@ modalPackageType.value = defaults.pkg || "-";
                 if (isNumericHeader(colHeader)) td.classList.add("numeric");
                 else if (isDateHeader(colHeader)) td.classList.add("date");
                 trRow.appendChild(td);
+                if (paidStage && cellIdx === eligColIdx) trRow.appendChild(makePaidTd());
             });
+            if (paidStage && eligColIdx === -1) trRow.appendChild(makePaidTd());
             tbody.appendChild(trRow);
         });
         table.appendChild(tbody);
@@ -8086,13 +8365,23 @@ modalPackageType.value = defaults.pkg || "-";
                 </ul>
             `;
         } else if (state.activeSection === "production_bonus") {
-            content = `
-                <b>Outsource Production Bonus:</b>
-                <ul>
-                    <li><b>OUM Production Bonus Summary:</b> Paid based on collective team monthly volume milestones.</li>
-                    <li><b>OGM Production Bonus Summary:</b> Paid based on group-level cumulative monthly sales performance.</li>
-                </ul>
-            `;
+            if (state.activeAgentType === "internal") {
+                content = `
+                    <b>Internal Production Bonus (From July Onwards):</b>
+                    <ul>
+                        <li><b>Sunny Tan (Senior Development Manager):</b> 0.5% on cumulative Collected Payment (Residential &amp; Shop Lot) from the whole team of STMs reporting to him (personal sales excluded, no minimum target).</li>
+                        <li><b>Chan Jia Wei (Branch Sales Manager):</b> 0.5% on cumulative Collected Payment (Residential &amp; Shop Lot) from the whole team of SDMs reporting to him (personal sales of Sunny &amp; Jia Wei excluded, no minimum target).</li>
+                    </ul>
+                `;
+            } else {
+                content = `
+                    <b>Outsource Production Bonus:</b>
+                    <ul>
+                        <li><b>OUM Production Bonus Summary:</b> Paid based on collective team monthly volume milestones.</li>
+                        <li><b>OGM Production Bonus Summary:</b> Paid based on group-level cumulative monthly sales performance.</li>
+                    </ul>
+                `;
+            }
         } else if (state.activeSection === "monthly_contest") {
             content = `
                 <b>Monthly Contest Rules:</b>

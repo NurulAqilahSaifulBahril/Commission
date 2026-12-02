@@ -644,6 +644,10 @@ def build_report(year: int) -> dict | None:
     
     # We will build Table 2 (Team detail)
     t2_rows: list[list[str]] = []
+    # Map each OUM team key (lowercased) to the display names of its team
+    # members in Table 2 so clicking an OUM row on the dashboard shows every
+    # customer row that rolls up into that OUM's Team Total Sales.
+    oum_members: dict[str, set[str]] = {}
 
     processed_oums = set()
     for team_name, team_members in team_map.items():
@@ -674,14 +678,17 @@ def build_report(year: int) -> dict | None:
             _fmt_money(bonus)
         ])
         processed_oums.add(team_name)
+        member_bucket = oum_members.setdefault(team_name.strip().lower(), set())
 
         # Add team details to T2
         for member_norm in team_members:
+            member_bucket.add(member_norm.strip().lower())
             for raw_name, details in agent_details.items():
                 if _norm_name(raw_name) == member_norm:
                     for d in details:
                         row_bonus = (d["sales_price"] * OUM_BONUS_RATE).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if qualified == "Yes" else Decimal(0)
                         display_name = _agent_display_name(raw_name, d["invoice_date"]) or raw_name
+                        member_bucket.add(display_name.strip().lower())
                         t2_rows.append([
                             display_name,
                             d["customer_name"],
@@ -741,11 +748,235 @@ def build_report(year: int) -> dict | None:
         "oum_summary": oum_summary,
         "ogm_summary": ogm_summary,
         "team_detail": t2_rows,
+        "oum_members": {k: sorted(v) for k, v in oum_members.items()},
         "headers": {
             "oum": T1_HEADERS,
             "ogm": T1_OGM_HEADERS,
             "detail": T2_HEADERS
         }
+    }
+
+
+def build_internal_report(year: int) -> dict | None:
+    """Internal Production Bonus from July onwards (user, 2026-12-02):
+    - Effective July 1 of `year` onwards, cumulative through today.
+    - Eligible: Sunny Tan (Sales Development Manager) & Chan Jia Wei (Branch Sales Manager).
+    - Sunny Tan: 0.5% on the whole team of every STM (Sales Team Manager) reporting to him.
+    - Chan Jia Wei: 0.5% on the whole team of every SDM (Sales Development Manager) reporting to him.
+    - No minimum target; Residential & Shop Lot only; based on Collected Payment (less EPP).
+    - Personal sales of Sunny Tan and Chan Jia Wei are excluded.
+    """
+    _load_dotenv()
+
+    token = _get_token()
+    if not token:
+        token_file = (_NFP_SCRIPT / ".." / "4. data" / "pg_proxy_token.txt").resolve()
+        if token_file.is_file():
+            token = token_file.read_text(encoding="utf-8").strip()
+            if token.lower().startswith("bearer "):
+                token = token[7:].strip()
+    if not token:
+        print("ERROR: No proxy token found. Set PG_PROXY_TOKEN.", file=sys.stderr)
+        return None
+
+    os.environ["POSTGRES_PROXY_TOKEN"] = token
+
+    dashboard_dir = str(_REPO_ROOT / "8. Web Dashboard")
+    if dashboard_dir not in sys.path:
+        sys.path.insert(0, dashboard_dir)
+    import db as _dashboard_db
+
+    roles = _dashboard_db.list_agent_roles()
+    cutoff_ym = f"{int(year):04d}-07"
+    cutoff_date = f"{int(year):04d}-07-01"
+
+    alias_to_canon: dict[str, str] = {}
+    canon_info: dict[str, dict[str, Any]] = {}
+
+    for r in roles:
+        if _norm_name(r.get("agent_type")) != "internal":
+            continue
+        ef = str(r.get("effective_from") or "").strip()
+        if ef < cutoff_ym:
+            continue
+        ag = str(r.get("agent") or "").strip()
+        if not ag:
+            continue
+        c = _norm_name(ag)
+        h = _norm_name(r.get("hierarchy"))
+        rt = _norm_name(r.get("reports_to"))
+        fn = str(r.get("full_name") or "").strip()
+        nn = str(r.get("nick_name") or "").strip()
+        info = canon_info.setdefault(c, {
+            "agent": ag,
+            "display": fn or ag,
+            "hierarchies": set(),
+            "reports_to": set(),
+        })
+        if fn:
+            info["display"] = fn
+        if h and h != "all":
+            info["hierarchies"].add(h)
+        if rt:
+            info["reports_to"].add(rt)
+        for nm in (ag, fn, nn):
+            if _norm_name(nm):
+                alias_to_canon[_norm_name(nm)] = c
+
+    # Resolve reports_to names to canonical keys
+    children: dict[str, set[str]] = {}
+    for c, info in canon_info.items():
+        resolved_rt = {alias_to_canon.get(rt, rt) for rt in info["reports_to"]}
+        info["reports_to"] = resolved_rt
+        for mgr in resolved_rt:
+            children.setdefault(mgr, set()).add(c)
+
+    def _descendants(root: str) -> set[str]:
+        seen: set[str] = set()
+        stack = list(children.get(root, ()))
+        while stack:
+            cur = stack.pop()
+            if cur in seen or cur == root:
+                continue
+            seen.add(cur)
+            stack.extend(children.get(cur, ()))
+        return seen
+
+    sunny_key = alias_to_canon.get("sunny tan", "sunny tan")
+    jia_wei_key = alias_to_canon.get("chan jia wei", "chan jia wei")
+    excluded_personal = {sunny_key, jia_wei_key}
+
+    # 1. Sunny Tan (SDM): whole team of STMs reporting to Sunny (excluding personal)
+    sunny_stms = {
+        c for c in children.get(sunny_key, set())
+        if "sales team manager" in canon_info.get(c, {}).get("hierarchies", set())
+    }
+    sunny_team: set[str] = set()
+    for stm in sunny_stms:
+        sunny_team.add(stm)
+        sunny_team |= _descendants(stm)
+    sunny_team -= excluded_personal
+
+    # 2. Chan Jia Wei (BSM): whole team of SDMs reporting to Jia Wei (excluding personal).
+    # If Sunny Tan's reports_to is blank in agent_roles, Sunny is still the SDM under Jia Wei.
+    jw_sdms = {
+        c for c in children.get(jia_wei_key, set())
+        if any("development manager" in h for h in canon_info.get(c, {}).get("hierarchies", set()))
+    }
+    if not jw_sdms and sunny_key in canon_info:
+        jw_sdms.add(sunny_key)
+    jw_team: set[str] = set()
+    for sdm in jw_sdms:
+        jw_team |= _descendants(sdm)
+    jw_team -= excluded_personal
+
+    rows = query_sql(_invoices_sql(year))
+
+    INTERNAL_PB_RATE = Decimal("0.005")
+    ALLOWED_PROPS = {"Residential", "Shop Lot"}
+
+    managers = [
+        {
+            "key": sunny_key,
+            "name": canon_info.get(sunny_key, {}).get("agent", "Sunny Tan"),
+            "role": "Senior Development Manager",
+            "team": sunny_team,
+            "collected": Decimal(0),
+            "sales": Decimal(0),
+            "members_seen": set(sunny_team),
+        },
+        {
+            "key": jia_wei_key,
+            "name": canon_info.get(jia_wei_key, {}).get("agent", "Chan Jia Wei"),
+            "role": "Branch Sales Manager",
+            "team": jw_team,
+            "collected": Decimal(0),
+            "sales": Decimal(0),
+            "members_seen": set(jw_team),
+        },
+    ]
+
+    t2_rows: list[list[str]] = []
+    seen_inv: set[str] = set()
+
+    for r in rows:
+        inv_date = str(r.get("invoice_date") or "")[:10]
+        if not inv_date or inv_date < cutoff_date:
+            continue
+
+        raw_name = str(r.get("agent_name") or "(unknown)").strip()
+        canon = alias_to_canon.get(_norm_name(raw_name), _norm_name(raw_name))
+        if canon in excluded_personal:
+            continue
+        if canon not in sunny_team and canon not in jw_team:
+            continue
+
+        prop_type = classify_property_type(r)
+        if prop_type not in ALLOWED_PROPS:
+            continue
+
+        paid_amount = Decimal(str(r.get("paid_amount") or 0))
+        paid_epp = Decimal(str(r.get("paid_epp_total") or 0))
+        collected = paid_amount - paid_epp
+        if collected <= 0:
+            continue
+        invoice_sales = Decimal(str(r.get("invoice_sales_price") or 0))
+
+        customer_name = str(r.get("customer_name") or "(unknown)").strip()
+        invoice_number = str(r.get("invoice_number") or "").strip()
+        display_name = _agent_display_name(raw_name, inv_date) or canon_info.get(canon, {}).get("display") or raw_name
+        row_bonus = (collected * INTERNAL_PB_RATE).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+        for mgr in managers:
+            if canon in mgr["team"]:
+                mgr["collected"] += collected
+                mgr["sales"] += invoice_sales
+                mgr["members_seen"].add(display_name.strip().lower())
+                mgr["members_seen"].add(_norm_name(raw_name))
+
+        inv_key = str(r.get("bubble_id") or invoice_number)
+        if inv_key not in seen_inv:
+            seen_inv.add(inv_key)
+            t2_rows.append([
+                display_name,
+                customer_name,
+                invoice_number,
+                prop_type,
+                inv_date,
+                _fmt_money(collected),
+                _fmt_money(invoice_sales),
+                _fmt_money(row_bonus),
+            ])
+
+    oum_summary: list[list[str]] = []
+    oum_members: dict[str, list[str]] = {}
+    for mgr in managers:
+        bonus = (mgr["collected"] * INTERNAL_PB_RATE).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        oum_summary.append([
+            mgr["name"],
+            mgr["role"],
+            _fmt_money(mgr["sales"]),
+            _fmt_money(mgr["collected"]),
+            _fmt_money(bonus),
+        ])
+        oum_members[mgr["name"].strip().lower()] = sorted(m for m in mgr["members_seen"] if m)
+
+    t2_rows.sort(key=lambda x: (str(x[0]).lower(), str(x[1]).lower(), x[4]))
+
+    T1_INT_HEADERS = ["Agent Name", "Role", "Team Sales Price", "Team Collected Payment", "Production Bonus"]
+    T2_HEADERS = ["Agent Name", "Customer Name", "Invoice Number", "Package", "Invoice Date",
+                  "Collected Payment", "Sales Price", "Production Bonus"]
+
+    return {
+        "oum_summary": oum_summary,
+        "ogm_summary": [],
+        "team_detail": t2_rows,
+        "oum_members": oum_members,
+        "headers": {
+            "oum": T1_INT_HEADERS,
+            "ogm": [],
+            "detail": T2_HEADERS,
+        },
     }
 
 def main(argv: list[str]) -> int:
