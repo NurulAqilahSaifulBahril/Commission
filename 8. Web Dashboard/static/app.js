@@ -6705,7 +6705,9 @@ modalPackageType.value = defaults.pkg || "-";
             <th class="numeric">Collected Payment</th>
             <th class="numeric anp-highlight-header">EP Point</th>
             <th class="numeric anp-highlight-header">Commission Price</th>
+            <th style="text-align:center;width:80px;" title="Click to mark the agent's ANP commission Paid; click again for Unpaid.">Paid</th>
         </tr></thead>`;
+        loadPayoutPaid("anp");
         const tbody = document.createElement("tbody");
         byAgent.forEach((a, agent) => {
             const tr = document.createElement("tr");
@@ -6733,6 +6735,28 @@ modalPackageType.value = defaults.pkg || "-";
                 td.textContent = v;
                 tr.appendChild(td);
             });
+            const tdPaid = document.createElement("td");
+            tdPaid.style.textAlign = "center";
+            tdPaid.style.verticalAlign = "middle";
+            const paidName = String(agent || "");
+            const paidKey = paidName.toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+            if (paidKey && !/total|summary|grand/.test(paidKey)) {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "btn-payout-paid";
+                btn.dataset.paidKey = paidKey;
+                btn.dataset.paidAgent = paidName;
+                paintPaidButton(btn);
+                btn.addEventListener("click", (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();   // not the row's show-customers click
+                    togglePayoutPaid(btn, "anp");
+                });
+                tdPaid.appendChild(btn);
+            } else {
+                tdPaid.textContent = "-";
+            }
+            tr.appendChild(tdPaid);
             tbody.appendChild(tr);
         });
         table.appendChild(tbody);
