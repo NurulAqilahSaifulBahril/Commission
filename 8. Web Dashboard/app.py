@@ -4389,16 +4389,23 @@ def _sales_report_carried_rows(year: int, out_mod) -> list:
     belong here: invoiced in an earlier year (Vincent Tan's 1007996, invoiced
     20 November 2025, first paid 29 January 2026), and paid but with the date
     never set (his INV-1008492, paid 28 February 2026). Same query and row
-    shape as the EGA rows, only the year filter differs. A failure returns
-    nothing -- the report then reads as it did before."""
+    shape as the EGA rows, only the year filter differs. Retried on transient
+    proxy errors so carried-in cases are never quietly dropped."""
     key = int(year)
     hit = _CARRIED_ROWS_CACHE.get(key)
     if hit and (time.time() - hit[0]) < _RESPONSE_CACHE_TTL_SECONDS:
         return hit[1]
-    try:
-        rows = _pg_query(out_mod._invoices_sql(year, upto_month=None, carried_in=True)) or []
-    except Exception:
-        _log("[SALES REPORT] could not read cases carried in from last year")
+    rows = None
+    sql = out_mod._invoices_sql(year, upto_month=None, carried_in=True)
+    for attempt in range(3):
+        try:
+            rows = _pg_query(sql) or []
+            break
+        except Exception:
+            if attempt < 2:
+                time.sleep(1.5 * (attempt + 1))
+    if rows is None:
+        _log("[SALES REPORT] could not read cases carried in from last year after 3 tries")
         return hit[1] if hit else []
     rows = rows + _sales_report_manual_rows(year, out_mod)
     _CARRIED_ROWS_CACHE[key] = (time.time(), rows)
@@ -4407,15 +4414,19 @@ def _sales_report_carried_rows(year: int, out_mod) -> list:
 
 def _sales_report_manual_rows(year: int, out_mod) -> list:
     """The invoices in SALES_REPORT_MANUAL_CASES, in the same row shape as the
-    EGA rows. A failure returns nothing, so the report reads without them."""
+    EGA rows. Retried on transient proxy errors."""
     if not SALES_REPORT_MANUAL_CASES:
         return []
-    try:
-        return _pg_query(out_mod._invoices_sql(
-            year, upto_month=None, only_bubbles=tuple(SALES_REPORT_MANUAL_CASES))) or []
-    except Exception:
-        _log("[SALES REPORT] could not read the manually counted cases")
-        return []
+    sql = out_mod._invoices_sql(
+        year, upto_month=None, only_bubbles=tuple(SALES_REPORT_MANUAL_CASES))
+    for attempt in range(3):
+        try:
+            return _pg_query(sql) or []
+        except Exception:
+            if attempt < 2:
+                time.sleep(1.5 * (attempt + 1))
+    _log("[SALES REPORT] could not read the manually counted cases after 3 tries")
+    return []
 
 
 _LINE_ADJUSTMENTS_CACHE: dict[int, tuple[float, dict]] = {}
@@ -4978,11 +4989,17 @@ def _sales_report_payments(year: int, upto_month: int) -> dict[str, "Decimal"]:
                  < DATE '{end_year:04d}-{end_month:02d}-01'
          GROUP BY p.linked_invoice
     """
-    try:
-        rows = _pg_query(sql)
-    except Exception:
-        _log("[SALES REPORT] could not read payments; collected column left blank")
-        return {}
+    rows = None
+    for attempt in range(3):
+        try:
+            rows = _pg_query(sql)
+            break
+        except Exception:
+            if attempt < 2:
+                time.sleep(1.5 * (attempt + 1))
+    if rows is None:
+        _log("[SALES REPORT] could not read payments after 3 tries; collected column left blank")
+        return hit[1] if hit else {}
 
     out: dict[str, "Decimal"] = {}
     for r in rows or []:
@@ -5124,7 +5141,8 @@ class _AwardLine:
     depend on their internals."""
 
     __slots__ = ("agent_name", "customer_name", "invoice_number", "prop_type",
-                 "invoice_date", "sales_price", "ep_points", "panel_qty", "accum_ep")
+                 "invoice_date", "first_payment_date", "sales_price", "ep_points",
+                 "panel_qty", "accum_ep")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -5164,78 +5182,163 @@ def _ep_multiplier_on(when, windows) -> "Decimal":
     return max(hits) if hits else _D(1)
 
 
+EGA_BALANCE_HEADER = "EGA - HANOI\nBalance to Qualify\n(600K/720K EP Point Till 30Jun)"
+ESA_BALANCE_HEADER = "ESA - CHONGQING\nBalance to Qualify\n(1.3M/1.56M EP Point Till 31Dec)"
+
+
 def _ega_award_report(mod, out_mod, rows, year, upto_month, channel, carryover, roles,
                       first_paid=None):
-    """The EGA/ESA award tables for one channel, with the campaign bonus.
+    """The EGA/ESA award tables for one channel, aligned with the Sales Report.
 
-    Differs from the award modules' own build_report() in two ways, both chosen
-    on the Data page's terms rather than the invoice's:
+    Uses the exact same invoice population, exclusions, overrides, property
+    classification (RES/COM commercial 40% EP rule), EP multiplier windows,
+    first-payment-date placement, and award-qualification walk as
+    `_sales_report_payload_uncached`, so EP points and ESA eligibility match
+    the Sales Report case for case:
 
-      * membership is the channel the agent holds as at `upto_month`, so an
-        agent who transferred mid-year is judged on their whole year in one
-        report instead of being split across both;
-      * EP carries the campaign bonus -- every third pre-cutoff case adds half
-        a point per ringgit of 1 May - 10 Jun sales -- so this page agrees with
-        the Sales Report and with the printed report it was derived from.
+      * carried-in invoices (prior-year invoices first paid in `year`, missing
+        `1st_payment_date`, and `SALES_REPORT_MANUAL_CASES`) and
+        `SALES_REPORT_SHARED_CASES` are included;
+      * cancelled packages, deleted/excluded invoices, RM0-payment invoices,
+        and non-solar/EV invoices are excluded;
+      * line adjustments (`+118` Kluang lucky draw, `-600` free robot),
+        sales/EP/date/agent/property overrides, and commercial COM 40% EP
+        rules apply identically;
+      * ESA is always judged on plain `base_ep` (excluding the May 1 - Jun 10
+        EGA campaign bonus) via `_award_qualified_month(..., upto_month)`;
+      * the May 1 - Jun 10 campaign bonus is an EGA-only first-half device:
+        it enters displayed EP only when `upto_month <= SALES_REPORT_SPLIT_MONTH`
+        (through June) and only counts toward EGA eligibility (up to June 30).
 
-    The bonus enters the cumulative walk dated 10 June, the day the campaign
-    closes, so an early-bird rung can never be reached on it before it is
-    earned. Returns the same 4-tuple build_report() does.
+    Returns the same 4-tuple build_report() does.
     """
+    import contextlib
     from collections import defaultdict as _dd
     from decimal import Decimal as _D, ROUND_HALF_UP as _RH
 
+    # Fetch the shared Sales Report lookups in parallel (all TTL-cached and
+    # shared with the Sales Report so repeated calls are instant).
+    def _with_replay(fn, *args):
+        with (query_replay.replaying() if "sql_replay" in _data_cache and _data_cache["sql_replay"] else contextlib.nullcontext()):
+            return fn(*args)
+
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        f_payments = ex.submit(_with_replay, _sales_report_payments, year, upto_month)
+        f_carried = ex.submit(_with_replay, _sales_report_carried_rows, year, out_mod)
+        f_deleted = ex.submit(_with_replay, _sales_report_deleted_status, year)
+        f_lines = ex.submit(_with_replay, _sales_report_line_adjustments, year)
+        f_solar = ex.submit(_with_replay, _sales_report_solar_or_ev, year)
+        f_panels = ex.submit(_with_replay, _sales_report_panel_counts, year)
+        f_targets = ex.submit(_with_replay, _sales_report_award_targets, year)
+
+        payments = f_payments.result()
+        all_rows = list(rows or []) + (f_carried.result() or [])
+        deleted = f_deleted.result()
+        line_adj = f_lines.result()
+        solar_ev = f_solar.result()
+        panel_counts = f_panels.result()
+        ega_targets, esa_targets = f_targets.result()
+
+    zero = _D("0")
     lines: list = []
     agent_ep: dict = _dd(_D)
     agent_sales: dict = _dd(_D)
-    agent_invoice_ep: dict = _dd(list)
+    agent_ep_rows: dict = _dd(list)
     campaign: dict = _dd(_D)
     campaign_n: dict = _dd(int)
-    channel_of: dict = {}
-    named_as: dict = {}
+    id_to_name: dict = {}
 
     first_paid = first_paid or {}
     ep_windows = _ep_multiplier_windows()
-    for row in rows:
-        # Same rule as the Sales Report: a case belongs to the month its first
-        # payment arrived, so the two pages agree case for case.
-        paid_on = first_paid.get(str(row.get("bubble_id") or ""))
-        when = mod._parse_invoice_date(paid_on) if paid_on else None
-        if when is None and not first_paid:
+    seen_bubble: set = set()
+
+    def _credited(rows_):
+        for r in rows_:
+            yield r, None
+            for extra in SALES_REPORT_SHARED_CASES.get(str(r.get("bubble_id") or ""), ()):
+                yield r, extra
+
+    for row, shared_with in _credited(all_rows):
+        bubble = row.get("bubble_id")
+        if (bubble, shared_with) in seen_bubble:
+            continue
+        seen_bubble.add((bubble, shared_with))
+
+        bubble_s = str(bubble or "").strip()
+        inv_no = str(row.get("invoice_number") or "").strip()
+
+        # Same date placement as Sales Report: date override / manual case /
+        # 1st payment date, falling back to invoice date.
+        placed_on = (SALES_REPORT_DATE_OVERRIDES.get(bubble_s)
+                     or SALES_REPORT_DATE_OVERRIDES.get(inv_no)
+                     or SALES_REPORT_MANUAL_CASES.get(bubble_s)
+                     or first_paid.get(str(bubble or "")))
+        when = mod._parse_invoice_date(placed_on) if placed_on else None
+        if when is None:
             when = mod._parse_invoice_date(row.get("invoice_date"))
         if when is None or when.year != year or when.month > upto_month:
             continue
-        raw = str(row.get("agent_name") or "(unknown)").strip()
-        if _sales_report_excluded(raw):
+
+        raw = shared_with or SALES_REPORT_AGENT_OVERRIDES.get(
+            str(bubble or ""), str(row.get("agent_name") or "(unknown)").strip())
+        if (_sales_report_excluded(raw) or _sales_report_cancelled(row)
+                or str(bubble or "") in SALES_REPORT_EXCLUDED_INVOICES
+                or str(bubble or "") in deleted):
             continue
-        if raw not in channel_of:
-            role = _sales_report_lookup_role(raw, roles)
-            # One person, one row, even when the ERP spells them two ways
-            # ("OLIVIER KOH CHONG LEE" / "...CONG LEE"). Splitting them halves
-            # each half's EP and can report someone short of a target they met.
-            # Same identity rule the Sales Report uses, so the pages agree.
-            channel_of[raw] = _resolve_channel(raw, role, out_mod, year, upto_month, row)
-            named_as[raw] = str(role.get("agent") or "").strip() or raw
-        if channel_of[raw] != channel:
+
+        is_overridden = (str(bubble or "") in SALES_REPORT_EP_OVERRIDES
+                         or str(bubble or "") in SALES_REPORT_MANUAL_CASES
+                         or inv_no in SALES_REPORT_EP_OVERRIDES
+                         or str(bubble or "") in SALES_REPORT_SALES_ADJUSTMENTS
+                         or inv_no in SALES_REPORT_SALES_ADJUSTMENTS)
+        if not is_overridden and payments and payments.get(str(bubble or ""), zero) <= 0:
             continue
-        agent = named_as[raw]
+        if solar_ev is not None and not is_overridden and str(bubble or "") not in solar_ev:
+            continue
+
+        role = _sales_report_lookup_role(raw, roles)
+        row_channel = _resolve_channel(raw, role, out_mod, year, upto_month, row)
+        if row_channel != channel:
+            continue
+
+        identity = _sales_report_identity(raw, role)
+        if identity not in id_to_name:
+            id_to_name[identity] = str(role.get("agent") or "").strip() or raw
+        agent = id_to_name[identity]
+
+        adj_val = (SALES_REPORT_SALES_ADJUSTMENTS.get(bubble_s)
+                   or SALES_REPORT_SALES_ADJUSTMENTS.get(inv_no)
+                   or "0")
+        sales_price = (_D(str(row.get("total_amount") or 0))
+                       - _D(str(row.get("epp_interest") or 0))
+                       + line_adj.get(str(bubble or ""), zero)
+                       + _D(adj_val))
 
         prop = mod.classify_property_type(row)
+        cust_name = str(row.get("customer_name") or "(unknown)").strip()
+        panels = (int(row.get("panel_qty") or 0)
+                  or panel_counts.get((inv_no, cust_name.lower()))
+                  or panel_counts.get(inv_no))
+        kind, _ = _sales_report_property(row, prop, panels)
+        if str(bubble or "") in SALES_REPORT_PROPERTY_OVERRIDES:
+            kind = SALES_REPORT_PROPERTY_OVERRIDES[str(bubble or "")]
+
+        ep_fixed = (SALES_REPORT_EP_OVERRIDES.get(bubble_s)
+                    or SALES_REPORT_EP_OVERRIDES.get(inv_no))
+        ep_prop = "Factory" if kind == "COM" else prop
         panel_qty = int(row.get("panel_qty") or 0)
-        sales_price = (_D(str(row.get("total_amount") or 0))
-                       - _D(str(row.get("epp_interest") or 0)))
-        ep = mod.calc_ep_points(sales_price, prop, row.get("invoice_date"),
-                                panel_qty).quantize(_D("0.01"), rounding=_RH)
-        # The Data page EP multiplier for the month it was paid, as on the
-        # Sales Report (October 2026 is 1.5x).
+        ep = (_D(ep_fixed) if ep_fixed is not None
+              else mod.calc_ep_points(sales_price, ep_prop, row.get("invoice_date"), panel_qty))
         mult = _ep_multiplier_on(when, ep_windows)
         if mult != 1:
             ep = (ep * mult).quantize(_D("0.01"), rounding=_RH)
+
         inv_dt = str(row.get("invoice_date") or "")[:10]
+        paid_dt = when.strftime("%Y-%m-%d")
 
         agent_ep[agent] += ep
         agent_sales[agent] += sales_price
-        agent_invoice_ep[agent].append((inv_dt, ep))
+        agent_ep_rows[agent].append((paid_dt, ep))
         if when.month == 5 or (when.month == SALES_REPORT_SPLIT_MONTH
                                and when.day <= SALES_REPORT_SPLIT_DAY):
             campaign[agent] += sales_price
@@ -5243,13 +5346,17 @@ def _ega_award_report(mod, out_mod, rows, year, upto_month, channel, carryover, 
 
         lines.append(_AwardLine(
             agent_name=agent,
-            customer_name=str(row.get("customer_name") or "(unknown)").strip(),
-            invoice_number=str(row.get("invoice_number") or "").strip(),
-            prop_type=prop, invoice_date=inv_dt, sales_price=sales_price,
-            ep_points=ep, panel_qty=panel_qty, accum_ep=_D("0")))
+            customer_name=cust_name,
+            invoice_number=inv_no,
+            prop_type=prop, invoice_date=inv_dt, first_payment_date=paid_dt,
+            sales_price=sales_price, ep_points=ep, panel_qty=panel_qty,
+            accum_ep=zero))
 
-    # Campaign bonus, dated the day the window closes.
+    # Campaign bonus: EGA first-half device only. Included in displayed EP only
+    # through June (matching Sales Report) and never counted toward ESA.
+    multiplier_in_period = upto_month <= SALES_REPORT_SPLIT_MONTH
     bonus_date = f"{year:04d}-{SALES_REPORT_SPLIT_MONTH:02d}-{SALES_REPORT_SPLIT_DAY:02d}"
+    jun_end = f"{year:04d}-{SALES_REPORT_SPLIT_MONTH:02d}-31"
     bonuses: dict = {}
     for agent in list(agent_ep):
         tier = _campaign_bonus_tier(campaign_n.get(agent, 0))
@@ -5257,24 +5364,76 @@ def _ega_award_report(mod, out_mod, rows, year, upto_month, channel, carryover, 
             continue
         bonus = (tier * campaign[agent]).quantize(_D("0.01"), rounding=_RH)
         bonuses[agent] = bonus
-        agent_ep[agent] += bonus
-        agent_invoice_ep[agent].append((bonus_date, bonus))
+        if multiplier_in_period:
+            agent_ep[agent] += bonus
 
-    # Running EP down each agent's invoices, in date order. The bonus is not an
-    # invoice, so it is folded into every line from 10 June onwards rather than
-    # inventing a row for it -- the column still ends on the agent's total EP.
+    # Running EP down each agent's invoices in payment-date order. When viewing
+    # Jan-Jun, fold the EGA campaign bonus in from 10 June onwards so the last
+    # line matches Table 1's Accumulated EP Point.
     per_agent: dict = _dd(list)
     for ln in lines:
         per_agent[ln.agent_name].append(ln)
     for agent, ln_list in per_agent.items():
-        ln_list.sort(key=lambda x: (x.invoice_date, x.invoice_number))
-        running = _D("0")
-        bonus = bonuses.get(agent, _D("0"))
+        ln_list.sort(key=lambda x: (x.first_payment_date or x.invoice_date, x.invoice_number))
+        running = zero
+        bonus = bonuses.get(agent, zero) if multiplier_in_period else zero
+        applied_bonus = False
         for ln in ln_list:
             running += ln.ep_points
-            ln.accum_ep = running + (bonus if ln.invoice_date >= bonus_date else _D("0"))
+            d = ln.first_payment_date or ln.invoice_date
+            if bonus and d >= bonus_date:
+                applied_bonus = True
+            ln.accum_ep = running + (bonus if applied_bonus else zero)
+        if bonus and not applied_bonus and ln_list:
+            ln_list[-1].accum_ep += bonus
 
-    eligibility = {a: mod.determine_eligibility(agent_invoice_ep[a]) for a in agent_ep}
+    # Award eligibility using the exact same _award_qualified_month walk,
+    # Data-page thresholds/ladders, and Sales Report wording/balances.
+    ega_threshold = _D(str(ega_targets.get(channel, float(getattr(mod, "EGA_THRESHOLD", 600000)))))
+    esa_threshold = _D(str(esa_targets.get(channel, float(getattr(mod, "ESA_THRESHOLD", 1300000)))))
+    ega_ladder = dict(getattr(mod, "EGA_EARLY_BIRD", {}) or {})
+    esa_ladder = dict(getattr(mod, "ESA_EARLY_BIRD", {}) or {})
+
+    eligibility: dict = {}
+    for a in agent_ep:
+        ep_rows = list(agent_ep_rows[a])
+
+        # EGA: settled at the June deadline, with the May-Jun 10 campaign bonus.
+        jun_rows = [(d, e) for d, e in ep_rows if d <= jun_end]
+        if bonuses.get(a):
+            jun_rows.append((bonus_date, bonuses[a]))
+        ep_jun = sum((e for _, e in jun_rows), zero)
+        ega_month = _award_qualified_month(
+            jun_rows, ega_threshold, ega_ladder, min(SALES_REPORT_SPLIT_MONTH, upto_month))
+        ega_qualified = ega_month is not None
+        ega_double = ep_jun >= ega_threshold * 2
+        if ega_double:
+            ega_cell = "DOUBLE TICKET"
+        elif ega_qualified:
+            ega_cell = _qualifier_label(ega_month)
+        else:
+            ega_cell = f"{max(ega_threshold - ep_jun, zero):,.2f}"
+
+        # ESA: plain base EP only (never includes May-Jun 10 campaign bonus).
+        esa_ep = sum((e for _, e in ep_rows), zero)
+        esa_month = _award_qualified_month(ep_rows, esa_threshold, esa_ladder, upto_month)
+        esa_qualified = esa_month is not None
+        if not esa_qualified:
+            esa_cell = f"{max(esa_threshold - esa_ep, zero):,.2f}"
+        elif esa_month in (esa_ladder or {}):
+            rung = esa_ladder[esa_month]
+            rung = rung[0] if isinstance(rung, (tuple, list)) else rung
+            esa_cell = _early_qualifier_label(ep_rows, rung, upto_month, esa_month)
+        else:
+            esa_cell = _qualifier_label(esa_month)
+
+        eligibility[a] = {
+            "ega": ega_cell,
+            "ega_qualified": ega_qualified,
+            "esa": esa_cell,
+            "esa_qualified": esa_qualified,
+        }
+
     return lines, dict(agent_ep), dict(agent_sales), eligibility
 
 
@@ -5521,7 +5680,7 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
         with (query_replay.replaying() if "sql_replay" in _data_cache and _data_cache["sql_replay"] else contextlib.nullcontext()):
             return fn(*args)
 
-    with ThreadPoolExecutor(max_workers=10) as ex:
+    with ThreadPoolExecutor(max_workers=4) as ex:
         f_roles = ex.submit(_with_replay, _sales_report_role_index)
         f_payments = ex.submit(_with_replay, _sales_report_payments, year, last_month)
         f_payment_rows = ex.submit(_with_replay, _sales_report_payment_rows, year, last_month)
@@ -7175,17 +7334,22 @@ def _build_commission_payload(year: int, month: int, agent_type: str):
         # process to apply the Data page's thresholds. Without this the
         # award grades against the constants hardcoded in the script.
         int_ega_mod.ensure_rules_applied(year)
+        out_ega_mod = sys.modules.get("out_ega_esa")
+        if out_ega_mod is None:
+            ega_dir = REPO_ROOT / "4. EGA ESA Awards" / "3. Python script"
+            out_ega_mod = build_commission_pack._load_module("out_ega_esa", ega_dir / "outsource_EGA_ESA_Awards.py")
+        out_ega_mod.ensure_rules_applied(year)
         # Company-wide rows so an agent who transferred mid-year is judged
         # on their whole year here, exactly as the Sales Report shows them.
         # Falls back to this section's own rows when that bundle is cold.
         _ega_rows = _company_ega_rows(year) or filtered_ega_raw
         lines, agent_ep, agent_sales, agent_eligibility = _ega_award_report(
-            int_ega_mod, sys.modules.get("out_ega_esa") or int_ega_mod,
+            int_ega_mod, out_ega_mod,
             _ega_rows, year, month, "Internal",
             _sales_report_carryover(year), _sales_report_role_index(),
             _sales_report_case_dates(year))
 
-        # Build Table 1: Agent Name, Customer Count, Accumulated Sales Price, Accumulated EP Point, Eligibility
+        # Build Table 1: Agent Name, Customer Count, Accumulated Sales Price, Accumulated EP Point, EGA, ESA
         t1_rows = []
         agent_customers = defaultdict(set)
         for ln in lines:
@@ -7195,23 +7359,25 @@ def _build_commission_payload(year: int, month: int, agent_type: str):
             cust_count = len(agent_customers[agent])
             sales = agent_sales.get(agent, Decimal("0"))
             ep = agent_ep.get(agent, Decimal("0"))
-            eligibility = agent_eligibility.get(agent, "-")
+            elig = agent_eligibility.get(agent) or {}
             t1_rows.append([
                 build_commission_pack.to_title_case(agent),
                 str(cust_count),
                 f"RM {sales:,.2f}" if sales != 0 else "-",
                 f"{ep:,.2f}" if ep != 0 else "-",
-                eligibility
+                elig.get("ega", "-"),
+                elig.get("esa", "-"),
             ])
 
-        # Build Table 2: Agent Name, Customer Name, Invoice Date, 1st Payment Date, Sales Price, Accumulated EP Point, Eligibility
+        # Build Table 2: Agent Name, Customer Name, Invoice Date, 1st Payment Date, Sales Price, Accumulated EP Point, EGA, ESA
         t2_rows = []
-        sorted_lines = sorted(lines, key=lambda x: (x.agent_name.lower(), x.invoice_date, x.invoice_number))
+        sorted_lines = sorted(lines, key=lambda x: (x.agent_name.lower(), x.first_payment_date or x.invoice_date, x.invoice_number))
         for ln in sorted_lines:
             inv_key = str(ln.invoice_number).strip()
             dates = invoice_dates_map.get(inv_key) if invoice_dates_map else None
             inv_date = dates[0] if dates else ln.invoice_date
-            first_pay_date = dates[1] if dates else ""
+            first_pay_date = (dates[1] if dates else "") or ln.first_payment_date or ""
+            elig = agent_eligibility.get(ln.agent_name) or {}
             t2_rows.append([
                 build_commission_pack.to_title_case(ln.agent_name),
                 build_commission_pack.to_title_case(ln.customer_name),
@@ -7219,7 +7385,8 @@ def _build_commission_payload(year: int, month: int, agent_type: str):
                 first_pay_date,
                 f"RM {ln.sales_price:,.2f}" if ln.sales_price != 0 else "-",
                 f"{ln.accum_ep:,.2f}" if ln.accum_ep != 0 else "-",
-                agent_eligibility.get(ln.agent_name, "-")
+                elig.get("ega", "-"),
+                elig.get("esa", "-"),
             ])
 
         for r in basic_nfp_rows:
@@ -7252,9 +7419,9 @@ def _build_commission_payload(year: int, month: int, agent_type: str):
             "anp": {"headers": anp_headers, "rows": anp_rows,
                     "customer_invoices": _anp_customer_invoices(int_anp_detail_filtered)},
             "ega_esa": {
-                "headers_t1": ["Agent Name", "Customer Count", "Accumulated Sales Price", "Accumulated EP Point", "Eligibility"],
+                "headers_t1": ["Agent Name", "Customer Count", "Accumulated Sales Price", "Accumulated EP Point", EGA_BALANCE_HEADER, ESA_BALANCE_HEADER],
                 "rows_t1": t1_rows,
-                "headers_t2": ["Agent Name", "Customer Name", "Invoice Date", "1st Payment Date", "Sales Price", "Accumulated EP Point", "Eligibility"],
+                "headers_t2": ["Agent Name", "Customer Name", "Invoice Date", "1st Payment Date", "Sales Price", "Accumulated EP Point", EGA_BALANCE_HEADER, ESA_BALANCE_HEADER],
                 "rows_t2": t2_rows
             },
             "production_bonus": (lambda: (
@@ -7431,7 +7598,7 @@ def _build_commission_payload(year: int, month: int, agent_type: str):
             _sales_report_carryover(year), _sales_report_role_index(),
             _sales_report_case_dates(year))
 
-        # Build Table 1: Agent Name, Customer Count, Accumulated Sales Price, Accumulated EP Point, Eligibility
+        # Build Table 1: Agent Name, Customer Count, Accumulated Sales Price, Accumulated EP Point, EGA, ESA
         t1_rows = []
         agent_customers = defaultdict(set)
         for ln in lines:
@@ -7441,23 +7608,25 @@ def _build_commission_payload(year: int, month: int, agent_type: str):
             cust_count = len(agent_customers[agent])
             sales = agent_sales.get(agent, Decimal("0"))
             ep = agent_ep.get(agent, Decimal("0"))
-            eligibility = agent_eligibility.get(agent, "-")
+            elig = agent_eligibility.get(agent) or {}
             t1_rows.append([
                 build_commission_pack.to_title_case(agent),
                 str(cust_count),
                 f"RM {sales:,.2f}" if sales != 0 else "-",
                 f"{ep:,.2f}" if ep != 0 else "-",
-                eligibility
+                elig.get("ega", "-"),
+                elig.get("esa", "-"),
             ])
 
-        # Build Table 2: Agent Name, Customer Name, Invoice Date, 1st Payment Date, Sales Price, Accumulated EP Point, Eligibility
+        # Build Table 2: Agent Name, Customer Name, Invoice Date, 1st Payment Date, Sales Price, Accumulated EP Point, EGA, ESA
         t2_rows = []
-        sorted_lines = sorted(lines, key=lambda x: (x.agent_name.lower(), x.invoice_date, x.invoice_number))
+        sorted_lines = sorted(lines, key=lambda x: (x.agent_name.lower(), x.first_payment_date or x.invoice_date, x.invoice_number))
         for ln in sorted_lines:
             inv_key = str(ln.invoice_number).strip()
             dates = invoice_dates_map.get(inv_key) if invoice_dates_map else None
             inv_date = dates[0] if dates else ln.invoice_date
-            first_pay_date = dates[1] if dates else ""
+            first_pay_date = (dates[1] if dates else "") or ln.first_payment_date or ""
+            elig = agent_eligibility.get(ln.agent_name) or {}
             t2_rows.append([
                 build_commission_pack.to_title_case(ln.agent_name),
                 build_commission_pack.to_title_case(ln.customer_name),
@@ -7465,7 +7634,8 @@ def _build_commission_payload(year: int, month: int, agent_type: str):
                 first_pay_date,
                 f"RM {ln.sales_price:,.2f}" if ln.sales_price != 0 else "-",
                 f"{ln.accum_ep:,.2f}" if ln.accum_ep != 0 else "-",
-                agent_eligibility.get(ln.agent_name, "-")
+                elig.get("ega", "-"),
+                elig.get("esa", "-"),
             ])
 
         # Production Bonus is always "Jan 1 through today" — not scoped to
@@ -7522,9 +7692,9 @@ def _build_commission_payload(year: int, month: int, agent_type: str):
             "anp": {"headers": anp_headers, "rows": out_anp_rows,
                     "customer_invoices": _anp_customer_invoices(out_anp_detail_filtered)},
             "ega_esa": {
-                "headers_t1": ["Agent Name", "Customer Count", "Accumulated Sales Price", "Accumulated EP Point", "Eligibility"],
+                "headers_t1": ["Agent Name", "Customer Count", "Accumulated Sales Price", "Accumulated EP Point", EGA_BALANCE_HEADER, ESA_BALANCE_HEADER],
                 "rows_t1": t1_rows,
-                "headers_t2": ["Agent Name", "Customer Name", "Invoice Date", "1st Payment Date", "Sales Price", "Accumulated EP Point", "Eligibility"],
+                "headers_t2": ["Agent Name", "Customer Name", "Invoice Date", "1st Payment Date", "Sales Price", "Accumulated EP Point", EGA_BALANCE_HEADER, ESA_BALANCE_HEADER],
                 "rows_t2": t2_rows
             },
             "production_bonus": prod_bonus

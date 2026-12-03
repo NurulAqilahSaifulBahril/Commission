@@ -593,6 +593,7 @@ document.addEventListener("DOMContentLoaded", () => {
         // Month dropdown change
         monthSelect.addEventListener("change", (e) => {
             state.activeMonth = e.target.value;
+            state.egaAwardUserPicked = false;
             normalizeActiveSection();
             saveViewState();
             renderSectionTabs();
@@ -663,6 +664,7 @@ document.addEventListener("DOMContentLoaded", () => {
         // award or an ESA award. Early-bird labels count under their own award.
         if (egaAwardFilter) {
             egaAwardFilter.addEventListener("change", (e) => {
+                state.egaAwardUserPicked = true;
                 state.filters.egaAward = e.target.value;
                 renderActiveSection();
             });
@@ -674,6 +676,7 @@ document.addEventListener("DOMContentLoaded", () => {
             state.filters.search = "";
             if (payoutStageFilter) payoutStageFilter.value = "all";
             state.filters.payoutStage = "all";
+            state.egaAwardUserPicked = true;
             if (egaAwardFilter) egaAwardFilter.value = "all";
             state.filters.egaAward = "all";
             renderActiveSection();
@@ -1192,12 +1195,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function mergeEgaEsaSections(internalEga, outsourceEga) {
         if (!internalEga && !outsourceEga) return null;
+        const egaHdr = "EGA - HANOI\nBalance to Qualify\n(600K/720K EP Point Till 30Jun)";
+        const esaHdr = "ESA - CHONGQING\nBalance to Qualify\n(1.3M/1.56M EP Point Till 31Dec)";
         return {
-            headers_t1: internalEga?.headers_t1 || outsourceEga?.headers_t1 || ["Agent Name", "Customer Count", "Accumulated Sales Price", "Accumulated EP Point", "Eligibility"],
+            headers_t1: internalEga?.headers_t1 || outsourceEga?.headers_t1 || ["Agent Name", "Customer Count", "Accumulated Sales Price", "Accumulated EP Point", egaHdr, esaHdr],
             // Outsource rows first, so the same agent's Outsource block leads
             // after the A-Z sort (see unionMergeSections).
             rows_t1: [...(outsourceEga?.rows_t1 || []), ...(internalEga?.rows_t1 || [])],
-            headers_t2: internalEga?.headers_t2 || outsourceEga?.headers_t2 || ["Agent Name", "Customer Name", "Invoice Date", "1st Payment Date", "Sales Price", "Accumulated EP Point", "Eligibility"],
+            headers_t2: internalEga?.headers_t2 || outsourceEga?.headers_t2 || ["Agent Name", "Customer Name", "Invoice Date", "1st Payment Date", "Sales Price", "Accumulated EP Point", egaHdr, esaHdr],
             rows_t2: [...(outsourceEga?.rows_t2 || []), ...(internalEga?.rows_t2 || [])]
         };
     }
@@ -5437,14 +5442,25 @@ modalPackageType.value = defaults.pkg || "-";
         }
 
         if (egaAwardFilterGroup) {
-            // Only the award tables carry an Eligibility column to filter on.
+            // Only the award tables carry an Eligibility / Award column to filter on.
             const showAwardFilter = state.activeSection === "ega_esa";
             egaAwardFilterGroup.style.display = showAwardFilter ? "" : "none";
-            // Leaving the section drops the filter, so returning to it later
-            // never shows a partial report with the control out of sight.
-            if (!showAwardFilter && state.filters.egaAward !== "all") {
-                state.filters.egaAward = "all";
-                if (egaAwardFilter) egaAwardFilter.value = "all";
+            if (showAwardFilter) {
+                // Auto-default Award = ESA from July onwards unless the user
+                // explicitly picked another option for the current month.
+                if (!state.egaAwardUserPicked) {
+                    const defaultAward = parseInt(state.activeMonth, 10) >= 7 ? "esa" : "all";
+                    state.filters.egaAward = defaultAward;
+                    if (egaAwardFilter) egaAwardFilter.value = defaultAward;
+                }
+            } else {
+                // Leaving the section drops the filter, so returning to it later
+                // re-applies the clean default for the active reporting month.
+                state.egaAwardUserPicked = false;
+                if (state.filters.egaAward !== "all") {
+                    state.filters.egaAward = "all";
+                    if (egaAwardFilter) egaAwardFilter.value = "all";
+                }
             }
         }
 
@@ -7715,22 +7731,38 @@ modalPackageType.value = defaults.pkg || "-";
         const agentIdx = t2Headers.findIndex(h => h.toLowerCase().includes("agent"));
         const customerIdx = t2Headers.findIndex(h => h.toLowerCase().includes("customer"));
 
-        // Award filter. determine_eligibility() hands back ONE label per agent
-        // and ESA outranks EGA, so "EGA" and "ESA" are disjoint lists — an ESA
-        // winner is not listed under EGA even though they cleared that bar.
-        // Early-bird labels ("EGA (Feb)", "ESA (Nov)") count under their award.
-        const t1EligIdx = (egaData.headers_t1 || [])
-            .findIndex(h => String(h).toLowerCase().includes("eligib"));
-        const t2EligIdx = t2Headers.findIndex(h => String(h).toLowerCase().includes("eligib"));
-        const awardOf = (value) => {
+        // Award filter. Supports both the two Sales-Report-style columns
+        // ("EGA - HANOI ..." and "ESA - CHONGQING ...") and the legacy single
+        // "Eligibility" column.
+        const t1Headers = egaData.headers_t1 || [];
+        const findCol = (hdrs, needle) => hdrs.findIndex(h => String(h || "").toLowerCase().includes(needle));
+        const t1EgaIdx = findCol(t1Headers, "ega - hanoi");
+        const t1EsaIdx = findCol(t1Headers, "esa - chongqing");
+        const t2EgaIdx = findCol(t2Headers, "ega - hanoi");
+        const t2EsaIdx = findCol(t2Headers, "esa - chongqing");
+        const t1EligIdx = findCol(t1Headers, "eligib");
+        const t2EligIdx = findCol(t2Headers, "eligib");
+
+        const isQualifiedCell = (value) => {
+            const v = String(value ?? "").trim().toUpperCase();
+            return v.includes("QUALIFIER") || v.includes("DOUBLE TICKET");
+        };
+        const legacyAwardOf = (value) => {
             const v = String(value ?? "").trim().toUpperCase();
             if (v.startsWith("ESA")) return "esa";
             if (v.startsWith("EGA")) return "ega";
-            return "";           // "-" — qualified for nothing yet
+            return "";
         };
         const wantedAward = state.filters.egaAward || "all";
-        const matchesAward = (row, idx) =>
-            wantedAward === "all" || (idx !== -1 && awardOf(row[idx]) === wantedAward);
+        const matchesAward = (row, egaIdx, esaIdx, eligIdx) => {
+            if (wantedAward === "all") return true;
+            if (egaIdx !== -1 || esaIdx !== -1) {
+                if (wantedAward === "ega") return egaIdx !== -1 && isQualifiedCell(row[egaIdx]);
+                if (wantedAward === "esa") return esaIdx !== -1 && isQualifiedCell(row[esaIdx]);
+                return true;
+            }
+            return eligIdx !== -1 && legacyAwardOf(row[eligIdx]) === wantedAward;
+        };
 
         const userObj = USER_ROLES[state.currentUser];
 
@@ -7742,7 +7774,7 @@ modalPackageType.value = defaults.pkg || "-";
                     return false;
                 }
             }
-            if (!matchesAward(row, t2EligIdx)) return false;
+            if (!matchesAward(row, t2EgaIdx, t2EsaIdx, t2EligIdx)) return false;
             return matchesSearch(agentVal, customerVal);
         });
 
@@ -7762,7 +7794,7 @@ modalPackageType.value = defaults.pkg || "-";
                 const cleanAgent = agentVal.trim().toLowerCase();
                 if (cleanAgent !== userObj.filterAgentName.toLowerCase().trim()) return false;
             }
-            if (!matchesAward(row, t1EligIdx)) return false;
+            if (!matchesAward(row, t1EgaIdx, t1EsaIdx, t1EligIdx)) return false;
             return matchesAgentSearch(agentVal);
         });
 
@@ -7823,12 +7855,15 @@ modalPackageType.value = defaults.pkg || "-";
         wrapper.style.gap = "28px";
         wrapper.style.padding = "24px";
 
+        const t1HideIdx = wantedAward === "ega" ? t1EsaIdx : (wantedAward === "esa" ? t1EgaIdx : -1);
+        const t2HideIdx = wantedAward === "ega" ? t2EsaIdx : (wantedAward === "esa" ? t2EgaIdx : -1);
+
         if (t1Rows.length > 0) {
             wrapper.appendChild(createEgaEsaSubTable(
                 "Summary Agent Award",
                 egaData.headers_t1,
                 t1Rows,
-                { selectable: true, shownKey, paidStage: "ega_esa" }
+                { selectable: true, shownKey, paidStage: "ega_esa", hideColIdx: t1HideIdx }
             ));
         }
         if (shownKey) {
@@ -7836,7 +7871,7 @@ modalPackageType.value = defaults.pkg || "-";
             const shownName = shownRow ? String(shownRow[0]).trim() : shownKey;
             const detailTitle = `Summary Agent Award by Customer — ${resolveAgentName(shownName)}`;
             if (selectedT2Rows.length > 0) {
-                const detailSub = createEgaEsaSubTable(detailTitle, egaData.headers_t2, selectedT2Rows);
+                const detailSub = createEgaEsaSubTable(detailTitle, egaData.headers_t2, selectedT2Rows, { hideColIdx: t2HideIdx });
                 detailSub.classList.add("ega-customer-detail-section");
                 wrapper.appendChild(detailSub);
             } else {
@@ -7884,9 +7919,19 @@ modalPackageType.value = defaults.pkg || "-";
 
         // Head
         const paidStage = opts.paidStage || "";
-        const eligColIdx = paidStage
-            ? headers.findIndex(h => String(h || "").toLowerCase().includes("eligib"))
-            : -1;
+        const hideColIdx = Number.isInteger(opts.hideColIdx) ? opts.hideColIdx : -1;
+        const isAwardBalanceHeader = (h) => {
+            const s = String(h || "").toLowerCase();
+            return s.includes("balance to qualify") || s.includes("ega - hanoi") || s.includes("esa - chongqing");
+        };
+        let eligColIdx = -1;
+        if (paidStage) {
+            headers.forEach((h, i) => {
+                if (i === hideColIdx) return;
+                const s = String(h || "").toLowerCase();
+                if (s.includes("eligib") || isAwardBalanceHeader(h)) eligColIdx = i;
+            });
+        }
         if (paidStage) loadPayoutPaid(paidStage);
 
         const makePaidTh = () => {
@@ -7901,10 +7946,19 @@ modalPackageType.value = defaults.pkg || "-";
         const thead = document.createElement("thead");
         const trHead = document.createElement("tr");
         headers.forEach((h, hi) => {
+            if (hi === hideColIdx) return;
             const th = document.createElement("th");
-            th.textContent = h;
-            if (isNumericHeader(h)) th.classList.add("numeric");
-            else if (isDateHeader(h)) th.classList.add("date");
+            const hStr = String(h ?? "");
+            if (hStr.includes("\n")) {
+                th.innerHTML = hStr.split("\n").map(line => escapeHtml(line)).join("<br>");
+                th.style.textAlign = "center";
+                th.style.lineHeight = "1.3";
+                th.style.whiteSpace = "normal";
+            } else {
+                th.textContent = hStr;
+            }
+            if (isNumericHeader(hStr)) th.classList.add("numeric");
+            else if (isDateHeader(hStr)) th.classList.add("date");
             trHead.appendChild(th);
             if (paidStage && hi === eligColIdx) trHead.appendChild(makePaidTh());
         });
@@ -7963,6 +8017,7 @@ modalPackageType.value = defaults.pkg || "-";
             };
             
             row.forEach((cellVal, cellIdx) => {
+                if (cellIdx === hideColIdx) return;
                 const td = document.createElement("td");
                 const colHeader = headers[cellIdx];
                 
@@ -7973,8 +8028,23 @@ modalPackageType.value = defaults.pkg || "-";
                     attachAgentRoleHover(td, agentName, invoiceDateCellOf(row, headers));
                 }
 
-                if (isNumericHeader(colHeader)) td.classList.add("numeric");
-                else if (isDateHeader(colHeader)) td.classList.add("date");
+                if (isAwardBalanceHeader(colHeader)) {
+                    const upper = displayVal.trim().toUpperCase();
+                    if (upper.includes("QUALIFIER") || upper.includes("DOUBLE TICKET")) {
+                        td.style.color = "#15803d";
+                        td.style.fontWeight = "700";
+                        td.style.textAlign = "center";
+                    } else if (displayVal.trim() !== "-" && displayVal.trim() !== "") {
+                        td.classList.add("numeric");
+                        td.style.color = "#b91c1c";
+                    } else {
+                        td.style.textAlign = "center";
+                    }
+                } else if (isNumericHeader(colHeader)) {
+                    td.classList.add("numeric");
+                } else if (isDateHeader(colHeader)) {
+                    td.classList.add("date");
+                }
                 trRow.appendChild(td);
                 if (paidStage && cellIdx === eligColIdx) trRow.appendChild(makePaidTd());
             });
