@@ -4176,7 +4176,7 @@ SALES_REPORT_ESA_TARGETS = {"Internal": 1300000.0, "Outsource": 1560000.0}
 # Fast Track (user, 2026-10-30): these agents restart on 1 October with their
 # ACC reset, an ESA target of RM 400,000 EP over October to December, and their
 # RM 200 restart fee refunded once they reach RM 200,000 EP. EP is counted as
-# for ESA (plain sales points, with any Data page multiplier). The main report
+# for ESA but WITHOUT any Data page multiplier (user, 4 Dec 2026). The main report
 # is untouched; this is a table of its own.
 SALES_REPORT_FAST_TRACK = {
     "start": "2026-10-01",
@@ -6007,7 +6007,13 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
                 noc = sum(entry["lines"].get(k, {}).get(m, [0, zero])[0] for k in ("RES", "COM"))
                 ans = sum((entry["lines"].get(k, {}).get(m, [0, zero])[1] for k in ("RES", "COM")), zero)
                 months.append({"month": m, "noc": noc, "ans": float(ans)})
-            ft_ep = float(sum((e for d, e in entry["ep_rows"] if ft["start"] <= d <= ft["end"]), zero))
+            # Plain EP: no Data page multiplier (Oct x1.5, Nov x2) -- user,
+            # 4 Dec 2026. The window is whole months, so the month on each
+            # case line is enough.
+            ft_m0, ft_m1 = int(ft["start"][5:7]), int(ft["end"][5:7])
+            ft_ep = round(sum(float(l.get("e") or 0) / float(l.get("x") or 1)
+                              for l in entry["ep_lines"]
+                              if ft_m0 <= int(l.get("m") or 0) <= ft_m1), 2)
             # One line per property type, as on the main table.
             ft_types = []
             for kind in ("RES", "COM"):

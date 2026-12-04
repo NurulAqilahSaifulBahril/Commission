@@ -1077,7 +1077,10 @@
     function fastTrackEpAgent(a, data) {
         const main = (data.agents || []).find(x => x.agent === a.agent);
         const months = new Set(data.fast_track.months || []);
-        const lines = ((main || {}).ep_lines || []).filter(l => months.has(l.m));
+        // No multiplier on Fast Track (user, 4 Dec 2026): each case's EP with
+        // the Oct x1.5 / Nov x2 divided back out, so no multiplier rows show.
+        const lines = ((main || {}).ep_lines || []).filter(l => months.has(l.m))
+            .map(l => { const { x, ...rest } = l; return { ...rest, e: (Number(l.e) || 0) / (Number(x) || 1) }; });
         if (!lines.length) return null;
         return { ...main, ep_lines: lines, ep: a.ep, base_ep: a.ep,
                  campaign_bonus: 0, bonus_tier: 0 };
