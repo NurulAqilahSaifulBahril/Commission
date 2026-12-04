@@ -1532,6 +1532,35 @@ def fetch_outsource_anp(year: int, h1_only: bool = True):
     return summary_rows, detail_rows, meta
 
 
+# A Box Office month (individual EP ranking, e.g. November 2026) has no team
+# tables. The dashboard sets BOX_OFFICE_PROVIDER to a function (year, month) ->
+# section dict or None, so the download carries the very table on screen. Its
+# one table travels in the t1 slot, flagged by BOX_OFFICE_MARK in t2_headers.
+BOX_OFFICE_PROVIDER = None
+BOX_OFFICE_MARK = "__box_office__"
+BOX_OFFICE_SHEET = "Box Office Top 5"
+
+
+def _fetch_box_office_contest(month, year):
+    if BOX_OFFICE_PROVIDER is None or not month or not year:
+        return None
+    section = BOX_OFFICE_PROVIDER(int(year), int(month))
+    if not section:
+        return None
+    headers = list(section.get("headers") or [])
+    rank_col = next((i for i, h in enumerate(headers) if str(h).strip().lower() == "rank"), None)
+    rows = []
+    for r in section.get("rows") or []:
+        r = list(r)
+        # Medal emoji do not survive the PDF fonts; the wording is enough.
+        if rank_col is not None and rank_col < len(r):
+            r[rank_col] = "".join(ch for ch in str(r[rank_col]) if ord(ch) < 128).strip() or "-"
+        rows.append(r)
+    title = str(section.get("title") or BOX_OFFICE_SHEET)
+    return (headers, rows,
+            [BOX_OFFICE_MARK, title], [], [], [])
+
+
 def fetch_monthly_contest(month: int | None = None, year: int | None = None):
     """Returns (t1_headers, t1_rows, t2_headers, t2_rows, t3_headers, t3_rows).
 
@@ -1540,6 +1569,9 @@ def fetch_monthly_contest(month: int | None = None, year: int | None = None):
     (defaults to the current calendar month inside calculate_monthly_contest).
     """
     try:
+        box_office = _fetch_box_office_contest(month, year)
+        if box_office is not None:
+            return box_office
         contest_path = REPO_ROOT / "6. Monthly Contest" / "3. Python Script" / "monthly_contest.py"
         contest_mod = _load_module("monthly_contest", contest_path)
         token, _, _ = _resolve_proxy_credentials()
@@ -5407,7 +5439,7 @@ EXCEL_SECTION_SHEETS = {
     "anp": ("Int ANP Details",),
     "ega_esa": ("Int EGA ESA Details", "Out EGA ESA Details"),
     "production_bonus": ("Outsource Production Bonus",),
-    "monthly_contest": ("Team Championship", "Cases and Awards by Agent"),
+    "monthly_contest": ("Team Championship", "Cases and Awards by Agent", BOX_OFFICE_SHEET),
 }
 
 # Basic & NFP customer rows, as build_internal_summary_tables() /
@@ -6279,7 +6311,16 @@ def build_commission_excel(
         curr_row = write_block(ws, curr_row, "Summary of OUM Bonus by Customer", ["Agent", "Customer", "Sales Price"], [])
     autofit_cols(ws)
 
-    # 7. June Monthly Contest
+    # 7. Monthly Contest. A Box Office month is one individual ranking, so it
+    # gets its own single sheet; the team sheets below are then left empty and
+    # dropped (see the box-office check after them).
+    _box_office = bool(contest_t2_headers) and contest_t2_headers[0] == BOX_OFFICE_MARK
+    if _box_office:
+        ws = wb.create_sheet(BOX_OFFICE_SHEET)
+        write_block(ws, 1, str(contest_t2_headers[1]), contest_t1_headers or [], contest_t1_rows or [])
+        autofit_cols(ws)
+        contest_t1_headers, contest_t1_rows = None, None
+
     ws = wb.create_sheet("Team Championship")
     curr_row = 1
     curr_row = write_block(ws, curr_row, "Team Championship and Team Achievement Bonus",
@@ -6293,6 +6334,9 @@ def build_commission_excel(
                             contest_t3_headers or ["Agent Name", "Team Name", "Customer Name", "Invoice Date", "1st Payment Date", "System Price (RM)", "Sales Price (RM)", "Golden Boot Award (Top Individual Performance) (RM)", "Fast Start Award"],
                             contest_t3_rows or [])
     autofit_cols(ws)
+    if _box_office:
+        for _name in ("Team Championship", "Cases and Awards by Agent"):
+            wb.remove(wb[_name])
 
     if sections is not None:
         keep = {title for s in sections for title in EXCEL_SECTION_SHEETS.get(s, ())}

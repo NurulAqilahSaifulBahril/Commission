@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/styles.css?v=20261202-paid-green">
+    <link rel="stylesheet" href="/static/styles.css?v=20261204-ep-center">
 </head>
 <body class="report-page">
     <div class="app-container">
@@ -165,6 +165,15 @@
                 <div class="filter-group">
                     <label for="searchFilter">Search Agent or Customer</label>
                     <input type="text" id="searchFilter" placeholder="Type agent or customer name...">
+                </div>
+                <div class="filter-group filter-group-narrow" id="boxOfficeAwardFilterGroup" style="display:none;">
+                    <label for="boxOfficeAwardFilter">Award Type</label>
+                    <select id="boxOfficeAwardFilter">
+                        <option value="all" selected>All Award Types</option>
+                        <option value="star_performance_reward">Star Performance Reward</option>
+                        <option value="box_office_top_5">Box Office Top 5</option>
+                        <option value="trilogy_grand_prize">Trilogy Grand Prize</option>
+                    </select>
                 </div>
                 <div class="filter-group filter-group-narrow" id="egaAwardFilterGroup" style="display:none;">
                     <label for="egaAwardFilter">Award</label>
@@ -677,7 +686,7 @@
         </div>
     </div>
 
-    <script src="/static/app.js?v=20261203-ega-esa-default"></script>
+    <script src="/static/app.js?v=20261204-contest-summary"></script>
     <script src="/static/updater.js?v=20260923-adminonly"></script>
     <script src="/static/sidebar_toggle.js?v=20261014-2"></script>
     <script src="/static/view_mode.js?v=20261021-title-align"></script>

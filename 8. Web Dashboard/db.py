@@ -844,7 +844,7 @@ def _paid_agent_key(agent: str) -> str:
     return " ".join(str(agent or "").lower().split())
 
 
-VALID_PAYOUT_PAID_STATUSES = ("unpaid", "paid", "clawback", "clawback_collected")
+VALID_PAYOUT_PAID_STATUSES = ("unpaid", "paid", "paid_in_advance", "clawback", "clawback_collected")
 
 
 def _normalize_payout_paid_status(value: Any) -> str:

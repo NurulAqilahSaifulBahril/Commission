@@ -1676,10 +1676,14 @@ def _setup_gate():
 # Load disk cache and start pre-fetch if empty or missing main data keys
 # Registered before the startup prefetch below, which may run the ANP
 # calculation straight away from the saved query record.
-def _ega_row_ep(r: dict, ega_mod, panel_counts: dict | None = None):
+def _ega_row_ep(r: dict, ega_mod, panel_counts: dict | None = None, ans_inputs=None):
     """EGA/ESA EP of one ega_raw invoice row: the figure set by hand in
-    SALES_REPORT_EP_OVERRIDES, else sales price (total - EPP) through the
-    award module's calc_ep_points(). None when it cannot be worked out.
+    SALES_REPORT_EP_OVERRIDES, else ANS through the award module's
+    calc_ep_points() -- 100% paid: Commission Price; below 100%: Sales Price,
+    the full invoice total (user, 4 Dec 2026, as the Sales Report; see
+    _sales_report_ans). `ans_inputs` is (price_records, paid_to_date) for the
+    row's year; without it, total less EPP. None when it cannot be worked out.
+    This is the ANP page's per-invoice EP (tier and EP Point column).
 
     A case the Sales Report places on its COM line -- a shop lot over 36
     panels, among others (_sales_report_property) -- earns EP by the
@@ -1697,6 +1701,14 @@ def _ega_row_ep(r: dict, ega_mod, panel_counts: dict | None = None):
         if ega_mod is None:
             return None
         sales = _D(str(r.get("total_amount") or 0)) - _D(str(r.get("epp_interest") or 0))
+        if ans_inputs is not None:
+            rates_dir = str(REPO_ROOT / "1. Basic Commission" / "3. Python Script")
+            if rates_dir not in sys.path:
+                sys.path.append(rates_dir)
+            import invoice_price_basis as _ipb
+            adj = (SALES_REPORT_SALES_ADJUSTMENTS.get(bid)
+                   or SALES_REPORT_SALES_ADJUSTMENTS.get(inv) or "0")
+            sales, _ = _sales_report_ans(r, adj, ans_inputs[0], ans_inputs[1], _ipb)
         prop = ega_mod.classify_property_type(r)
         counts = panel_counts or {}
         panels = (int(r.get("panel_qty") or 0)
@@ -1716,6 +1728,7 @@ def _ega_ep_by_invoice(ega_raw, ega_mod) -> dict:
     """{invoice_number: EP} over ega_raw rows (see _ega_row_ep)."""
     out = {}
     counts_by_year: dict = {}
+    ans_by_year: dict = {}
     for r in ega_raw or []:
         inv = str(r.get("invoice_number") or "").strip()
         if not inv:
@@ -1726,7 +1739,15 @@ def _ega_ep_by_invoice(ega_raw, ega_mod) -> dict:
                 counts_by_year[yr] = _sales_report_panel_counts(int(yr))
             except Exception:
                 counts_by_year[yr] = {}
-        ep = _ega_row_ep(r, ega_mod, counts_by_year[yr])
+            # ANS inputs for the year (ANP EP on ANS, user 4 Dec 2026). None
+            # when they cannot be read: that year falls back to total less EPP.
+            try:
+                ans_by_year[yr] = (_sales_report_price_records(int(yr)),
+                                   _sales_report_payments(int(yr), 12))
+            except Exception as e:
+                _log(f"[ANP EP] ANS inputs unavailable for {yr} ({e}); using total less EPP")
+                ans_by_year[yr] = None
+        ep = _ega_row_ep(r, ega_mod, counts_by_year[yr], ans_by_year[yr])
         if ep is not None:
             out[inv] = ep
     return out
@@ -1944,6 +1965,8 @@ def contest_months():
             except ValueError:
                 continue
             months.append(m)
+        # Box Office months have no workbook sheet: they rank on Sales Report EP.
+        months = sorted(set(months) | {m for (_y, m) in BOX_OFFICE_CONTESTS})
         return jsonify({"months": months})
     except Exception:
         _log("[CONTEST MONTHS ERROR]\n" + traceback.format_exc())
@@ -4246,6 +4269,14 @@ def _qualifier_label(month) -> str:
 # August; both read Sept). Later crossings read as their own month.
 SALES_REPORT_EARLIEST_QUALIFIER_MONTH = 9
 
+# ESA Double Ticket (user, 4 Dec 2026): an ESA qualifier (any month) whose
+# plain EP -- no Oct x1.5 / Nov x2 or other Data page multiplier -- in these
+# Sales Report months reaches the bar shows "Sept Qualifier (Double Ticket)" in
+# the DOUBLE TICKET column; ESA - CHONGQING keeps the plain "Sept Qualifier".
+SALES_REPORT_ESA_DOUBLE_TICKET = {
+    2026: {"months": (10, 12), "bar": 650000.0},
+}
+
 
 def _first_crossing_month(rows, bar, max_month: int):
     """The month these (date, EP) rows' running total first reaches `bar`,
@@ -5149,6 +5180,39 @@ class _AwardLine:
             setattr(self, k, kw.get(k))
 
 
+def _sales_report_ans(r: dict, adj_val, price_records: dict, paid_to_date: dict, ipb):
+    """One case's ANS and whether it is fully paid -- the Sales Report's ANS
+    rule, shared with the EGA/ESA Award builder because EP is earned on ANS
+    (user, 4 Dec 2026).
+
+    A fully paid invoice counts at its Original Price (total less EPP,
+    lucky-draw prizes added back; invoice_price_basis); one not fully paid yet
+    at the full invoice total, EPP included. Hand adjustments apply, except an
+    "add the EPP back" one on an invoice not fully paid (its total already
+    carries the EPP), and SALES_REPORT_CONFIRMED_ANS_PINS keeps confirmed
+    months."""
+    from decimal import Decimal as _D
+    zero = _D("0")
+    bubble = str(r.get("bubble_id") or "").strip()
+    inv_no = str(r.get("invoice_number") or "").strip()
+    total = _D(str(r.get("total_amount") or 0))
+    rec = (price_records.get((inv_no, str(r.get("customer_name") or "").strip().lower()))
+           or price_records.get(inv_no))
+    if rec is not None:
+        epp = _D(str(getattr(rec, "epp_cost", 0) or 0))
+        original = _D(str(ipb.original_price(
+            total, epp, getattr(rec, "invoice_date", None),
+            getattr(rec, "price_items", None) or [])))
+    else:
+        original = total - _D(str(r.get("epp_interest") or 0))
+    fully_paid = paid_to_date.get(bubble, zero) >= total - _D("0.5")
+    epp_addback = not fully_paid and (bubble in SALES_REPORT_EPP_ADDBACKS
+                                      or inv_no in SALES_REPORT_EPP_ADDBACKS)
+    ans = (original if fully_paid else total) + (zero if epp_addback else _D(str(adj_val or "0")))
+    ans += _D(SALES_REPORT_CONFIRMED_ANS_PINS.get(bubble, "0"))
+    return ans, fully_paid
+
+
 def _ep_multiplier_windows() -> list:
     """[(from, to, multiplier)] from the Data page's EP Multipliers table:
     a case first paid from `from` to `to` (YYYY-MM-DD, both inclusive) earns
@@ -5239,6 +5303,14 @@ def _ega_award_report(mod, out_mod, rows, year, upto_month, channel, carryover, 
         panel_counts = f_panels.result()
         ega_targets, esa_targets = f_targets.result()
 
+    # ANS inputs, as the Sales Report reads them: EP is earned on ANS.
+    price_records = _sales_report_price_records(year)
+    paid_to_date = _sales_report_payments(year, 12)
+    rates_dir = str(REPO_ROOT / "1. Basic Commission" / "3. Python Script")
+    if rates_dir not in sys.path:
+        sys.path.append(rates_dir)
+    import invoice_price_basis as _ipb
+
     zero = _D("0")
     lines: list = []
     agent_ep: dict = _dd(_D)
@@ -5327,8 +5399,10 @@ def _ega_award_report(mod, out_mod, rows, year, upto_month, channel, carryover, 
                     or SALES_REPORT_EP_OVERRIDES.get(inv_no))
         ep_prop = "Factory" if kind == "COM" else prop
         panel_qty = int(row.get("panel_qty") or 0)
+        # EP is earned on ANS, as on the Sales Report (user, 4 Dec 2026).
+        ans, _ = _sales_report_ans(row, adj_val, price_records, paid_to_date, _ipb)
         ep = (_D(ep_fixed) if ep_fixed is not None
-              else mod.calc_ep_points(sales_price, ep_prop, row.get("invoice_date"), panel_qty))
+              else mod.calc_ep_points(ans, ep_prop, row.get("invoice_date"), panel_qty))
         mult = _ep_multiplier_on(when, ep_windows)
         if mult != 1:
             ep = (ep * mult).quantize(_D("0.01"), rounding=_RH)
@@ -5791,22 +5865,7 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
         # (SALES_REPORT_EPP_ADDBACKS) -- and SALES_REPORT_CONFIRMED_ANS_PINS
         # keeps months the user checked.
         total = Decimal(str(r.get("total_amount") or 0))
-        rec = (price_records.get((str(r.get("invoice_number") or "").strip(),
-                                  str(r.get("customer_name") or "").strip().lower()))
-               or price_records.get(str(r.get("invoice_number") or "").strip()))
-        if rec is not None:
-            epp = Decimal(str(getattr(rec, "epp_cost", 0) or 0))
-            original = Decimal(str(_ipb.original_price(
-                total, epp, getattr(rec, "invoice_date", None),
-                getattr(rec, "price_items", None) or [])))
-        else:
-            epp = Decimal(str(r.get("epp_interest") or 0))
-            original = total - epp
-        fully_paid = paid_to_date.get(str(bubble or ""), zero) >= total - Decimal("0.5")
-        epp_addback = not fully_paid and (str(bubble or "").strip() in SALES_REPORT_EPP_ADDBACKS
-                                          or str(r.get("invoice_number") or "").strip() in SALES_REPORT_EPP_ADDBACKS)
-        ans = (original if fully_paid else total) + (zero if epp_addback else Decimal(adj_val))
-        ans += Decimal(SALES_REPORT_CONFIRMED_ANS_PINS.get(str(bubble or "").strip(), "0"))
+        ans, fully_paid = _sales_report_ans(r, adj_val, price_records, paid_to_date, _ipb)
         prop = int_mod.classify_property_type(r)
         inv_no = str(r.get("invoice_number") or "").strip()
         panels = (int(r.get("panel_qty") or 0)
@@ -5896,9 +5955,11 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
         # earns its EP as usual: the penalty is ANP and Monthly Contest only
         # (user, 29 Oct 2026).
         # Each case's EP, for the EP point hover: its month, customer, line,
-        # the sales it is worked on (total less EPP), the EP and the rule.
+        # the ANS it is worked on, the EP and the rule. EP is earned on ANS,
+        # not total less EPP (user, 4 Dec 2026), so the hover ties to the
+        # month's ANS column.
         ep_line = {"m": when.month, "n": str(r.get("customer_name") or "").strip(),
-                   "k": kind, "s": float(sales)}
+                   "k": kind, "s": float(ans)}
         entry["ep_lines"].append(ep_line)
         # A case on the report's COM line earns EP by the commercial rule -- the
         # first RM40,000 at 100%, the balance at 40%, for invoices dated from the
@@ -5908,8 +5969,10 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
         # hand-set EP above still wins.
         ep_prop = "Factory" if kind == "COM" else prop
         ep_val = (Decimal(ep_fixed) if ep_fixed is not None
-                  else int_mod.calc_ep_points(sales, ep_prop, r.get("invoice_date"),
+                  else int_mod.calc_ep_points(ans, ep_prop, r.get("invoice_date"),
                                               int(r.get("panel_qty") or 0)))
+        # The Monthly Contest (Star Performance / Trilogy) reads these lines
+        # too, on ANS, with the multiplier divided back out (user, 4 Dec 2026).
         # A case paid inside an EP multiplier window (Data page; October 2026
         # is 1.5x) earns its EP times that multiplier.
         mult = _ep_multiplier_on(when, ep_windows)
@@ -6055,6 +6118,20 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
             esa_status = _early_qualifier_label(rows_ep, rung, last_month, esa_month)
         else:
             esa_status = _qualifier_label(esa_month)
+        # ESA Double Ticket (user, 4 Dec 2026): an ESA qualifier whose plain
+        # EP (Data page multipliers divided back out) in the window's Sales
+        # Report months reaches the bar: shown in the DOUBLE TICKET column only.
+        dt_cfg = SALES_REPORT_ESA_DOUBLE_TICKET.get(int(year))
+        esa_dt_ep = 0.0
+        if dt_cfg:
+            dt_from, dt_to = dt_cfg["months"]
+            esa_dt_ep = round(sum(float(l.get("e") or 0) / float(l.get("x") or 1)
+                                  for l in entry["ep_lines"]
+                                  if dt_from <= int(l.get("m") or 0) <= dt_to), 2)
+        esa_double = bool(dt_cfg and esa_qualified and esa_dt_ep >= dt_cfg["bar"])
+        # Its own DOUBLE TICKET column after ESA (user, 4 Dec 2026); the ESA
+        # label itself stays plain.
+        esa_dt_status = f"{esa_status or 'Qualifier'} (Double Ticket)" if esa_double else ""
         types = [k for k in ("RES", "COM") if entry["lines"].get(k)]
         out_agents.append({
             "agent": entry["agent"],
@@ -6121,6 +6198,13 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
             # "Apr Qualifier" and the like, in the printed report's wording.
             "status": _qualifier_label(ega_month) if qualified else "",
             "esa_status": esa_status,
+            "esa_double": esa_double,
+            "esa_dt_status": esa_dt_status,
+            # Still to earn: only for an ESA qualifier (non-qualifiers can't).
+            "esa_dt_balance": (max(0.0, float(dt_cfg["bar"]) - esa_dt_ep)
+                               if dt_cfg and esa_qualified and not esa_double else 0.0),
+            "esa_dt_ep": esa_dt_ep,
+            "esa_dt_bar": float(dt_cfg["bar"]) if dt_cfg else 0.0,
         })
 
     # Qualifiers first, then everyone else, each group by EP descending.
@@ -6166,6 +6250,11 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
         # still playing for.
         "show_ega": last_month <= SALES_REPORT_SPLIT_MONTH,
         "show_esa": last_month > SALES_REPORT_SPLIT_MONTH,
+        # DOUBLE TICKET column, right after ESA, while the year runs one.
+        "show_esa_double": (last_month > SALES_REPORT_SPLIT_MONTH
+                            and int(year) in SALES_REPORT_ESA_DOUBLE_TICKET),
+        "esa_double_bar": float((SALES_REPORT_ESA_DOUBLE_TICKET.get(int(year)) or {}).get("bar") or 0),
+        "esa_double_months": list((SALES_REPORT_ESA_DOUBLE_TICKET.get(int(year)) or {}).get("months") or ()),
         "scoped_to_agent": scope_agent,
         "targets": targets,
         "esa_targets": esa_targets,
@@ -6401,6 +6490,7 @@ def _sales_report_pdf(payload: dict, search: str, hide: set | None = None,
     # ESA from July. Same rule the page follows, from the same payload flags.
     show_ega = payload.get("show_ega", lm <= sm) is not False
     show_esa = bool(payload.get("show_esa", lm > sm))
+    show_dt = show_esa and bool(payload.get("show_esa_double"))
     # The early-bird column is October's until the end of October and
     # November's from 1 November; the payload says which, as it does for the page.
     early = "nov" if payload.get("show_nov") else "oct"
@@ -6417,7 +6507,7 @@ def _sales_report_pdf(payload: dict, search: str, hide: set | None = None,
     sub += ["", ""]
     ep_col, oct_col = col, col + 1
     col += 2
-    ega_col = esa_col = None
+    ega_col = esa_col = dt_col = None
     if show_ega:
         top += [""]
         sub += [""]
@@ -6427,6 +6517,11 @@ def _sales_report_pdf(payload: dict, search: str, hide: set | None = None,
         top += [""]
         sub += [""]
         esa_col = col
+        col += 1
+    if show_dt:
+        top += [""]
+        sub += [""]
+        dt_col = col
         col += 1
     ncols = col
     hide = set(hide or ())
@@ -6453,7 +6548,7 @@ def _sales_report_pdf(payload: dict, search: str, hide: set | None = None,
                    (acc_col, acc_col + 1)]
     if not no_campaign:
         col_groups.append((acc_col + 2, acc_col + 5))
-    col_groups += [(c, c) for c in (ep_col, oct_col, ega_col, esa_col) if c is not None]
+    col_groups += [(c, c) for c in (ep_col, oct_col, ega_col, esa_col, dt_col) if c is not None]
 
     def fmt_threshold(value) -> str:
         """"600K", "1.0M", "1.36M" -- the printed report's shorthand for a
@@ -6496,6 +6591,11 @@ def _sales_report_pdf(payload: dict, search: str, hide: set | None = None,
             subhead[c] = Paragraph(
                 f"Balance To Qualify<br/>({html.escape(bar)} EP<br/>Point Till {till})",
                 head_style)
+        if dt_col is not None:
+            head[dt_col] = "DOUBLE TICKET"
+            subhead[dt_col] = Paragraph(
+                f"Balance To Qualify<br/>({html.escape(fmt_threshold(payload.get('esa_double_bar')))} EP"
+                f"<br/>Point Oct-Dec)", head_style)
         for c in (ep_col, collected_col):
             head[c] = Paragraph(
                 "<br/>".join(html.escape(line) for line in head[c].split("\n")),
@@ -6512,7 +6612,7 @@ def _sales_report_pdf(payload: dict, search: str, hide: set | None = None,
     # share than an ordinary RM column: num_w each for the rest, AWARD_SHARE
     # times that for each award.
     AWARD_SHARE = 1.4
-    award_cols = [c for c in (oct_col, ega_col, esa_col) if c is not None]
+    award_cols = [c for c in (oct_col, ega_col, esa_col, dt_col) if c is not None]
     n_num = ncols - 3 - len(noc_cols) - len(award_cols)
     num_w = ((avail - no_w - name_w - type_w - noc_w * len(noc_cols))
              / (n_num + AWARD_SHARE * len(award_cols)))
@@ -6592,7 +6692,8 @@ def _sales_report_pdf(payload: dict, search: str, hide: set | None = None,
                   else rm(agent.get(f"{early}_balance"))) if first else ""),
             ]
             if not first:
-                row += [""] * ((1 if show_ega else 0) + (1 if show_esa else 0))
+                row += [""] * ((1 if show_ega else 0) + (1 if show_esa else 0)
+                               + (1 if show_dt else 0))
             else:
                 if show_ega:
                     if agent.get("ega_double"):
@@ -6606,6 +6707,15 @@ def _sales_report_pdf(payload: dict, search: str, hide: set | None = None,
                         row.append(agent.get("esa_status") or "Qualifier")
                     else:
                         row.append(rm(agent.get("esa_balance")))
+                if show_dt:
+                    # ESA qualifiers only: the Double Ticket label or what is
+                    # still to earn; everyone else "-".
+                    if agent.get("esa_double"):
+                        row.append(agent.get("esa_dt_status") or "Double Ticket")
+                    elif agent.get("esa_qualified"):
+                        row.append(rm(agent.get("esa_dt_balance")))
+                    else:
+                        row.append("-")
             out.append(row)
         return out
 
@@ -6638,7 +6748,7 @@ def _sales_report_pdf(payload: dict, search: str, hide: set | None = None,
                     "-", "-"]
         # EP, Oct Early Bird, then one blank per award column in the header.
         row += ["", ""]
-        row += [""] * ((1 if show_ega else 0) + (1 if show_esa else 0))
+        row += [""] * ((1 if show_ega else 0) + (1 if show_esa else 0) + (1 if show_dt else 0))
         return row
 
     def block(title: str, members: list[dict], channel: str,
@@ -6677,7 +6787,7 @@ def _sales_report_pdf(payload: dict, search: str, hide: set | None = None,
             ("BOTTOMPADDING", (0, 0), (-1, -1), 1.2),
         ] + [("ALIGN", (c, 2), (c, -1), "CENTER") for c in noc_cols] + spans
         # EP and the award columns are centred.
-        for c in (ep_col, oct_col, ega_col, esa_col):
+        for c in (ep_col, oct_col, ega_col, esa_col, dt_col):
             if c is not None:
                 style.append(("ALIGN", (c, 2), (c, -1), "CENTER"))
         # Every line is black: a thin grid, a heavier outline round each
@@ -6698,7 +6808,7 @@ def _sales_report_pdf(payload: dict, search: str, hide: set | None = None,
             ]
         # Award headings, as in the printed report: the name in plain type on
         # a light pink, "Balance To Qualify" in bold on a deeper pink below.
-        for c in (oct_col, ega_col, esa_col):
+        for c in (oct_col, ega_col, esa_col, dt_col):
             if c is not None:
                 style += [("BACKGROUND", (c, 0), (c, 0), colors.HexColor(AWARD_PINK_LIGHT)),
                           ("FONTNAME", (c, 0), (c, 0), "Helvetica"),
@@ -6741,7 +6851,7 @@ def _sales_report_pdf(payload: dict, search: str, hide: set | None = None,
                     # RES and COM together), EP, Collected and the award columns.
                     if n_lines > 1:
                         for c in (0, 1, acc_col, acc_col + 1, ep_col, collected_col,
-                                  oct_col, ega_col, esa_col):
+                                  oct_col, ega_col, esa_col, dt_col):
                             if c is not None:
                                 style.append(("SPAN", (c, r), (c, r + n_lines - 1)))
                     award_cell(oct_col, r, n_lines, bool(a.get(f"{early}_qualified")))
@@ -6749,6 +6859,8 @@ def _sales_report_pdf(payload: dict, search: str, hide: set | None = None,
                         award_cell(ega_col, r, n_lines, bool(a.get("qualified")))
                     if esa_col is not None:
                         award_cell(esa_col, r, n_lines, bool(a.get("esa_qualified")))
+                    if dt_col is not None:
+                        award_cell(dt_col, r, n_lines, bool(a.get("esa_double")))
                 r += 1
         target = float(award_bars.get(channel, 0) or 0)
         head = Paragraph(
@@ -7192,6 +7304,314 @@ def _note_rules_saved_here() -> None:
         _rules_fingerprint["checked"] = time.time() if current is not None else 0.0
 
 
+# Monthly Contest months that are an individual EP ranking instead of the team
+# contest (user, 3 Dec 2026). November 2026 is "Box Office Top 5": everyone is
+# ranked on the month's EP. The view includes one ranking by agent and another
+# by customer. Cases and EP are the Sales Report's own figures for that month,
+# so the two pages can never disagree.
+BOX_OFFICE_CONTESTS = {
+    (2026, 11): {
+        "title": "Box Office Top 5",
+        "min_cases": 3,
+        "min_ep": 90000.0,
+        "prizes": [4000.0, 2000.0, 1500.0, 900.0, 600.0],
+        "champion_extra": "Personalised champion poster",
+    },
+}
+
+_BOX_OFFICE_RANK_LABELS = {1: "🥇 Champion", 2: "🥈 2nd", 3: "🥉 3rd"}
+
+
+def _star_line_cases_ep(line: dict) -> tuple[float, float]:
+    """(cases, EP) one Sales Report line counts for under the Star Performance
+    rules: a residential job is one case; a commercial job is its EP / 50,000,
+    never under 1 nor over 6 cases."""
+    line_type = str(line.get("k") or "").strip().upper()
+    # ANS, like the rest of the Sales Report EP (user, 4 Dec 2026).
+    sales = max(0.0, float(line.get("s") or 0))
+    if line_type == "RES":
+        return 1.0, sales
+    if line_type == "COM":
+        commercial_ep = min(
+            300000.0,
+            min(sales, 40000.0) + max(sales - 40000.0, 0.0) * 0.40,
+        )
+        return max(1.0, min(6.0, commercial_ep / 50000.0)), commercial_ep
+    return 0.0, 0.0
+
+
+def _star_level_reward(cases: float) -> tuple[str, float]:
+    """(level, reward) of a month's Star Performance cases."""
+    if cases >= 10:
+        return "★★★★★ Supreme", 600.0
+    if cases >= 8:
+        return "★★★★", 500.0
+    if cases >= 6:
+        return "★★★", 400.0
+    if cases >= 4:
+        return "★★", 300.0
+    if cases >= 2:
+        return "★", 200.0
+    return "First Closing Award", 100.0
+
+
+# Trilogy Grand Prize: one prize over three months, on top of the monthly Star
+# Performance Rewards and any Top 5 prize. A star level is reached either by
+# closing its cases in EVERY month (Method 1) or by the three months' combined
+# cases (Method 2); the agent takes the higher of the two.
+TRILOGY_GRAND_PRIZES = {
+    2026: {
+        "months": (10, 11, 12),
+        # (stars, cases in each month, combined cases, prize)
+        "levels": [
+            (5, 10, 35, 10000.0),
+            (4, 8, 28, 7000.0),
+            (3, 6, 21, 5000.0),
+            (2, 4, 14, 3000.0),
+            (1, 2, 7, 1000.0),
+        ],
+    },
+}
+
+
+def _trilogy_grand_prize(year: int) -> dict:
+    """Headers and rows of the Trilogy Grand Prize table, or {} when `year`
+    runs none. Cases are the Star Performance cases of each month, to date."""
+    cfg = TRILOGY_GRAND_PRIZES.get(int(year))
+    if not cfg:
+        return {}
+    months = cfg["months"]
+    payload = _sales_report_payload(year, max(months))
+    if not payload or not payload.get("ready"):
+        return {}
+    people = []
+    for a in payload.get("agents") or []:
+        by_month = {m: 0.0 for m in months}
+        for line in a.get("ep_lines") or []:
+            m = line.get("m")
+            if m in by_month:
+                by_month[m] += _star_line_cases_ep(line)[0]
+        monthly = [round(by_month[m], 2) for m in months]
+        total = round(sum(monthly), 2)
+        agent_name = _contest_title_case(a.get("agent"))
+        if not agent_name or total <= 0:
+            continue
+        lowest = min(monthly)
+        m1 = next((lv for lv in cfg["levels"] if lowest >= lv[1]), None)
+        m2 = next((lv for lv in cfg["levels"] if total >= lv[2]), None)
+        best = max((lv for lv in (m1, m2) if lv), key=lambda lv: lv[0], default=None)
+        if not best:
+            method = "-"
+        elif m1 and m2 and m1[0] == m2[0]:
+            method = "Method 1 & 2"
+        elif m1 and m1[0] == best[0]:
+            method = "Method 1"
+        else:
+            method = "Method 2"
+        people.append({
+            "agent": agent_name, "channel": a.get("channel") or "",
+            "monthly": monthly, "total": total, "method": method,
+            "stars": best[0] if best else 0,
+            "prize": best[3] if best else 0.0,
+            # On this table the month's Star Performance Reward is its level's
+            # amount for EVERY case (6 cases x RM 400), summed over the months.
+            # A month with fewer than 2 cases earns nothing here.
+            "star_rewards": round(sum(c * _star_level_reward(c)[1]
+                                      for c in monthly if c >= 2), 2),
+        })
+    people.sort(key=lambda p: (-p["stars"], -p["total"], p["agent"].casefold()))
+    return {
+        # The Oct / Nov / Dec cases columns were dropped (user, 4 Dec 2026);
+        # they show on the Total Cases hover from trilogy_monthly_by_agent.
+        "trilogy_headers": ["Agent", "Agent Type",
+                            "Total Cases", "Method",
+                            "Star Performance Rewards (RM)", "Star Level",
+                            "Grand Prize (RM)", "Trilogy Grand Prize (RM)"],
+        "trilogy_rows": [[p["agent"], p["channel"], p["total"], p["method"],
+                          p["star_rewards"],
+                          "★" * p["stars"] if p["stars"] else "-",
+                          p["prize"],
+                          round(p["star_rewards"] + p["prize"], 2)]
+                         for p in people],
+        # For the Trilogy Grand Prize (RM) hover: month labels and the
+        # [stars, cases in each month, combined cases, prize] ladder.
+        "trilogy_months": [SALES_REPORT_MONTHS[m - 1] for m in months],
+        "trilogy_levels": [list(lv) for lv in cfg["levels"]],
+        "trilogy_monthly_by_agent": {p["agent"].casefold(): p["monthly"] for p in people},
+    }
+
+
+def _contest_title_case(name) -> str:
+    """Agent and customer names on the Monthly Contest in Title Case (user,
+    4 Dec 2026): "LIM BOON CHE (ATAP)" -> "Lim Boon Che (Atap)". Each letter
+    run after a space, bracket, hyphen, slash, apostrophe or dot is
+    capitalised, so "A/L", "SDN. BHD." and "O'NEIL" read A/L, Sdn. Bhd.,
+    O'Neil. Unlike to_title_case it renames nothing ("ZUL" stays Zul)."""
+    import re as _re
+    text = " ".join(str(name or "").split())
+    return _re.sub(r"(^|[\s(\[\-/'.&])([a-z])",
+                   lambda m: m.group(1) + m.group(2).upper(), text.lower())
+
+
+def _box_office_contest(year: int, month: int) -> dict | None:
+    """The Monthly Contest section for a Box Office month, or None when the
+    month runs the team contest. Whole company, one ranking: the section is the
+    same on the Internal and Outsource views."""
+    cfg = BOX_OFFICE_CONTESTS.get((int(year), int(month)))
+    if not cfg:
+        return None
+    payload = _sales_report_payload(year, month)
+    if not payload or not payload.get("ready"):
+        raise RuntimeError("Sales Report figures are not ready yet; refresh in a moment.")
+
+    people = []
+    customers_by_agent = {}
+    star_people = []
+    for a in payload.get("agents") or []:
+        cases = sum((t.get("months") or [{}] * month)[month - 1].get("noc") or 0
+                    for t in a.get("types") or [] if len(t.get("months") or []) >= month)
+        # Plain EP: a Data page EP multiplier counts for ESA / Early Bird only,
+        # never for the contest, so it is divided back out here.
+        agent_customers = {}
+        star_customers = {}
+        star_lines = []      # one per case, for the Cases / EP Point hover
+        star_cases = 0.0
+        star_ep = 0.0
+        for line in a.get("ep_lines") or []:
+            if line.get("m") != month:
+                continue
+            ep = float(line.get("e") or 0) / float(line.get("x") or 1)
+            star_line_cases, star_line_ep = _star_line_cases_ep(line)
+            star_ep += star_line_ep
+            star_cases += star_line_cases
+            name = _contest_title_case(line.get("n"))
+            if star_line_cases > 0:
+                star_lines.append({"c": name, "k": line.get("k") or "",
+                                   "s": round(float(line.get("s") or 0), 2),
+                                   "e": round(star_line_ep, 2),
+                                   "n": round(star_line_cases, 2)})
+            if name:
+                key = name.casefold()
+                item = agent_customers.setdefault(key, {"customer": name, "cases": 0, "ep": 0.0})
+                item["cases"] += 1
+                item["ep"] += ep
+                if star_line_cases > 0:
+                    star_item = star_customers.setdefault(
+                        key, {"customer": name, "cases": 0.0, "ep": 0.0}
+                    )
+                    star_item["cases"] += star_line_cases
+                    star_item["ep"] += star_line_ep
+        ep = sum(float(l.get("e") or 0) / float(l.get("x") or 1)
+                 for l in a.get("ep_lines") or [] if l.get("m") == month)
+        if not cases and not ep:
+            continue
+        agent_name = _contest_title_case(a.get("agent"))
+        people.append({"agent": agent_name, "channel": a.get("channel") or "",
+                       "cases": cases, "ep": round(ep, 2)})
+        customers_by_agent[agent_name.casefold()] = agent_customers
+        star_cases = round(star_cases, 2)
+        if agent_name and star_cases > 0:
+            star_level, star_reward = _star_level_reward(star_cases)
+            star_people.append({
+                "agent": agent_name,
+                "agent_type": a.get("channel") or "",
+                "customer_count": len(star_customers),
+                "customers": star_customers,
+                "lines": star_lines,
+                "cases": round(star_cases, 2),
+                "ep": round(star_ep, 2),
+                "star_level": star_level,
+                "reward": star_reward,
+            })
+
+    def _qualifies(p):
+        return p["cases"] >= cfg["min_cases"] and p["ep"] >= cfg["min_ep"]
+
+    people.sort(key=lambda p: (not _qualifies(p), -p["ep"], str(p["agent"]).lower()))
+    prizes = cfg["prizes"]
+    rows, place = [], 0
+    for p in people:
+        if _qualifies(p):
+            place += 1
+            rank = _BOX_OFFICE_RANK_LABELS.get(place, f"{place}th")
+            prize = prizes[place - 1] if place <= len(prizes) else 0.0
+        else:
+            rank, prize = "-", 0.0
+        rows.append([p["agent"], p["channel"], p["cases"], p["ep"], prize, rank])
+
+    customer_rows_by_agent = {}
+    for agent_key, customers in customers_by_agent.items():
+        ranked = sorted(
+            customers.values(),
+            key=lambda c: (-c["ep"], str(c["customer"]).casefold()),
+        )[:5]
+        customer_rows_by_agent[agent_key] = [
+            [f"{i}.", c["customer"], c["cases"], round(c["ep"], 2)]
+            for i, c in enumerate(ranked, 1)
+        ]
+
+    star_people.sort(key=lambda p: (-p["cases"], -p["ep"], str(p["agent"]).casefold()))
+    star_rows = [[p["agent"], p["agent_type"], p["customer_count"], p["cases"], p["ep"],
+                  p["star_level"], p["reward"]] for p in star_people]
+    star_customer_rows_by_agent = {}
+    for person in star_people:
+        ranked_customers = sorted(
+            person["customers"].values(),
+            key=lambda c: (-c["ep"], str(c["customer"]).casefold()),
+        )
+        star_customer_rows_by_agent[person["agent"].casefold()] = [
+            [person["agent"], person["agent_type"], customer["customer"],
+             round(customer["ep"], 2), round(customer["cases"], 2), person["reward"]]
+            for customer in ranked_customers
+        ]
+
+    return {
+        "kind": "box_office",
+        "title": cfg["title"],
+        "min_cases": cfg["min_cases"],
+        "min_ep": cfg["min_ep"],
+        "prizes": prizes,
+        "champion_extra": cfg.get("champion_extra") or "",
+        "headers": ["Agent Name", "Agent Type", "Cases", "EP Point",
+                    "Prize (RM)", "Rank"],
+        "rows": rows,
+        "customer_headers": ["Rank", "Customer Name", "Cases", "EP Point"],
+        "customer_rows_by_agent": customer_rows_by_agent,
+        "star_headers": ["Agent", "Agent Type", "Customer Count", "Cases", "EP Point", "Star Level", "Reward (RM)"],
+        "star_rows": star_rows,
+        "star_customer_headers": ["Agent", "Agent Type", "Customer", "EP Point", "Cases", "Reward (RM)"],
+        "star_customer_rows_by_agent": star_customer_rows_by_agent,
+        # The Cases / EP Point hover: each case's line, ANS, EP and cases,
+        # and the level ladder they are read against (user, 4 Dec 2026).
+        "star_lines_by_agent": {p["agent"].casefold(): p["lines"] for p in star_people},
+        "star_levels": [[c, _star_level_reward(c)[0], _star_level_reward(c)[1]]
+                        for c in (10, 8, 6, 4, 2)],
+        **_trilogy_grand_prize(year),
+    }
+
+
+def _apply_box_office_contest(sections: dict, year: int, month: int, agents_set: set) -> bool:
+    """Fill sections['monthly_contest'] for a Box Office month. False when the
+    month runs the team contest and the caller should build that instead."""
+    if (int(year), int(month)) not in BOX_OFFICE_CONTESTS:
+        return False
+    try:
+        section = _box_office_contest(year, month)
+        sections["monthly_contest"] = section
+        for r in section["rows"]:
+            if r[0]:
+                agents_set.add(str(r[0]).strip())
+    except Exception as exc:
+        _log("[BOX OFFICE CONTEST ERROR]\n" + traceback.format_exc())
+        sections["monthly_contest"] = {"error": str(exc)}
+    return True
+
+
+# The Excel / PDF download asks the pack builder for the contest; hand it the
+# same Box Office table the dashboard shows.
+build_commission_pack.BOX_OFFICE_PROVIDER = _box_office_contest
+
+
 def _build_commission_payload(year: int, month: int, agent_type: str):
     """Assemble one month from cached yearly bundles. Returns None when
     those bundles are not ready yet so the request can return in time."""
@@ -7446,7 +7866,7 @@ def _build_commission_payload(year: int, month: int, agent_type: str):
             ))()
         }
 
-        if True:
+        if not _apply_box_office_contest(sections, year, month, agents_set):
             try:
                 contest_path = REPO_ROOT / "6. Monthly Contest" / "3. Python Script" / "monthly_contest.py"
                 contest_mod = build_commission_pack._load_module("monthly_contest", contest_path)
@@ -7700,7 +8120,7 @@ def _build_commission_payload(year: int, month: int, agent_type: str):
             "production_bonus": prod_bonus
         }
 
-        if True:
+        if not _apply_box_office_contest(sections, year, month, agents_set):
             try:
                 contest_path = REPO_ROOT / "6. Monthly Contest" / "3. Python Script" / "monthly_contest.py"
                 contest_mod = build_commission_pack._load_module("monthly_contest", contest_path)
@@ -8189,6 +8609,53 @@ def invoice_payments_api():
                         "payments": []}), 500
 
 
+@app.route("/api/anp-payments")
+@login_required
+def anp_payments_api():
+    """Every payment on the given invoices (comma-separated invoice numbers),
+    for the ANP page's Collected Payment hover (user, 4 Dec 2026): how many
+    payments, each one's amount, paid-on and created-at date, and which is
+    the 1st payment that column counts -- same exclusions and ordering as
+    _anp_collected_by_invoice."""
+    nums = [n.strip() for n in str(request.args.get("invoices", "") or "").split(",") if n.strip()][:60]
+    if not nums:
+        return jsonify({"invoices": {}})
+    anp_mod = sys.modules.get("int_anp_commission") or sys.modules.get("out_anp_commission")
+    excluded = getattr(anp_mod, "EXCLUDED_PAYMENT_IDS_SQL", "(-1)")
+    # Quoted literals only, quotes doubled: these come from the query string.
+    in_list = ", ".join("'" + n.replace("'", "''") + "'" for n in nums)
+    try:
+        rows = _pg_query(f"""
+            SELECT TRIM(i.invoice_number) AS inv, p.id,
+                   COALESCE(p.amount, 0)::numeric AS amount,
+                   (p.payment_date AT TIME ZONE 'Asia/Kuala_Lumpur')::date AS paid_on,
+                   (COALESCE(p.created_date, p.created_at)
+                      AT TIME ZONE 'Asia/Kuala_Lumpur')::date AS created_on
+              FROM invoice i
+              JOIN payment p ON p.linked_invoice = i.bubble_id
+             WHERE TRIM(i.invoice_number) IN ({in_list})
+               AND p.payment_date IS NOT NULL
+               AND p.id NOT IN {excluded}
+             ORDER BY TRIM(i.invoice_number), (COALESCE(p.amount, 0) > 0) DESC,
+                      p.payment_date, p.created_at""")
+        out: dict = {}
+        for r in rows or []:
+            inv = str(r.get("inv") or "")
+            lst = out.setdefault(inv, [])
+            lst.append({"amount": float(r.get("amount") or 0),
+                        "paid_on": str(r.get("paid_on") or "")[:10],
+                        "created_on": str(r.get("created_on") or "")[:10],
+                        "first": not lst})
+        # Listed by paid-on date; "first" stays on the payment ANP counts.
+        for lst in out.values():
+            lst.sort(key=lambda p: (p["paid_on"], p["created_on"]))
+        return jsonify({"invoices": out})
+    except Exception as e:
+        _log("[ANP PAYMENTS ERROR]\n" + traceback.format_exc())
+        return jsonify({"error": _public_error_message(e, "Could not load payments"),
+                        "invoices": {}}), 500
+
+
 @app.route("/api/payout-paid", methods=["GET", "POST"])
 @login_required
 def payout_paid_api():
@@ -8405,8 +8872,9 @@ def _anp_rows_with_ep(rows: list, anp_detail: list, ega_raw, ega_mod,
     Clawback. Collected Payment is the 1st payment on the customer's
     invoices.
 
-    EP Point is the EGA/ESA EP of the customer's invoices that month: sales
-    price (total - EPP) through the award module's calc_ep_points(), or the
+    EP Point is the EGA/ESA EP of the customer's invoices that month: ANS
+    (100% paid: Commission Price; below: Sales Price, since 4 Dec 2026)
+    through the award module's calc_ep_points(), or the
     figure set by hand in SALES_REPORT_EP_OVERRIDES -- the same per-invoice EP
     the EGA/ESA page and Sales Report use (without the campaign bonus, which is
     not an invoice's). The internal rows come from build_commission_pack with

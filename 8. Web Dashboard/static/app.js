@@ -91,7 +91,10 @@ document.addEventListener("DOMContentLoaded", () => {
             // "all" | "ega" | "esa". EGA/ESA Award section only. Each agent
             // carries ONE eligibility label and ESA outranks EGA, so the two
             // lists never overlap: an ESA winner appears under ESA only.
-            egaAward: "all"
+            egaAward: "all",
+            // November Box Office agent ranking: filter by prize place.
+            boxOfficeAwardType: "all",
+            boxOfficeAwardUserPicked: false
         },
         specialCaseRowRefs: new Set(), // Set of row-array references that were added via modal
         specialCasePairs: [],         // Array of [basicRow, nfpRow] pairs for bulk deletion
@@ -364,6 +367,28 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
+    // Monthly Contest opens on All Agents: the contest is one company-wide
+    // ranking. Only a default -- the dropdown stays free to change afterwards.
+    // Skipped for a user who may not see both agent types. Returns true when
+    // the agent type actually changed, so the caller knows to re-fetch.
+    function defaultContestAgentTypeToAll() {
+        if (state.activeSection !== "monthly_contest" || state.activeAgentType === "all") {
+            return false;
+        }
+        const agentTypeSelectEl = document.getElementById("agentTypeSelect");
+        const allOption = agentTypeSelectEl
+            ? Array.from(agentTypeSelectEl.options).find(o => o.value === "all")
+            : null;
+        if (!allOption || allOption.disabled || allOption.hidden) return false;
+        if (!(sectionConfigs.all || []).some(cfg => cfg.id === "monthly_contest")) return false;
+        state.activeAgentType = "all";
+        agentTypeSelectEl.value = "all";
+        saveViewState();
+        renderSectionTabs();
+        renderSectionTotalCards();
+        return true;
+    }
+
     // ANP Commission is internal agents only. Viewing the ANP tab always
     // forces Agent Type back to Internal (the dropdown is also disabled
     // while the tab is active — see renderActiveSection). Returns true when
@@ -491,6 +516,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const payoutStageFilter = document.getElementById("payoutStageFilter");
     const egaAwardFilterGroup = document.getElementById("egaAwardFilterGroup");
     const egaAwardFilter = document.getElementById("egaAwardFilter");
+    const boxOfficeAwardFilterGroup = document.getElementById("boxOfficeAwardFilterGroup");
+    const boxOfficeAwardFilter = document.getElementById("boxOfficeAwardFilter");
     const rateCardsContainer = document.getElementById("rateCardsContainer");
     
     const syncDataBtn = document.getElementById("syncDataBtn");
@@ -608,9 +635,12 @@ document.addEventListener("DOMContentLoaded", () => {
             sectionList.querySelectorAll("li").forEach(li => li.classList.remove("active"));
             item.classList.add("active");
             
+            const previousSection = state.activeSection;
             state.activeSection = item.getAttribute("data-section");
             saveViewState();
-            if (enforceAnpAgentTypeLock()) {
+            const contestDefaulted = previousSection !== "monthly_contest"
+                && defaultContestAgentTypeToAll();
+            if (contestDefaulted || enforceAnpAgentTypeLock()) {
                 fetchData();
             } else {
                 renderActiveSection();
@@ -670,6 +700,14 @@ document.addEventListener("DOMContentLoaded", () => {
             });
         }
 
+        if (boxOfficeAwardFilter) {
+            boxOfficeAwardFilter.addEventListener("change", (e) => {
+                state.filters.boxOfficeAwardType = e.target.value;
+                state.filters.boxOfficeAwardUserPicked = true;
+                renderActiveSection();
+            });
+        }
+
         // Clear filters button
         clearFiltersBtn.addEventListener("click", () => {
             if (searchFilter) searchFilter.value = "";
@@ -679,6 +717,9 @@ document.addEventListener("DOMContentLoaded", () => {
             state.egaAwardUserPicked = true;
             if (egaAwardFilter) egaAwardFilter.value = "all";
             state.filters.egaAward = "all";
+            if (boxOfficeAwardFilter) boxOfficeAwardFilter.value = "all";
+            state.filters.boxOfficeAwardType = "all";
+            state.filters.boxOfficeAwardUserPicked = false;
             renderActiveSection();
         });
 
@@ -5275,7 +5316,10 @@ modalPackageType.value = defaults.pkg || "-";
         { value: "clawback", label: "Clawback" },
         { value: "clawback_collected", label: "Clawback Collected" },
     ];
-    const PAYOUT_PAID_LABELS = Object.fromEntries(PAYOUT_PAID_OPTIONS.map(o => [o.value, o.label]));
+    const PAYOUT_PAID_LABELS = Object.fromEntries([
+        ...PAYOUT_PAID_OPTIONS,
+        { value: "paid_in_advance", label: "Paid in Advance" },
+    ].map(o => [o.value, o.label]));
     // One month and stage at a time: { id: "2026-11-advance", marks, loading }.
     let payoutPaid = { id: "", marks: {}, loading: false };
 
@@ -5307,15 +5351,19 @@ modalPackageType.value = defaults.pkg || "-";
         const status = mark ? (mark.status || "paid") : "unpaid";
         sel.disabled = payoutPaid.loading;
         sel.value = status;
-        sel.classList.remove("status-unpaid", "status-paid", "status-clawback", "status-clawback_collected");
+        sel.classList.remove("status-unpaid", "status-paid", "status-paid_in_advance",
+                             "status-clawback", "status-clawback_collected");
         sel.classList.add(`status-${status}`);
         // paid_at is stored in UTC; shown in the viewer's local time.
         const when = mark && mark.paid_at && !isNaN(new Date(mark.paid_at))
             ? new Date(mark.paid_at).toLocaleString("en-MY", { day: "numeric", month: "short", year: "numeric",
                                                               hour: "2-digit", minute: "2-digit" }) : "";
         const label = PAYOUT_PAID_LABELS[status] || status;
+        const paidNote = status === "paid_in_advance"
+            ? " — 50% of the prize paid; 50% remains"
+            : "";
         sel.title = mark
-            ? `${label} — marked by ${mark.paid_by || "?"}${when ? " on " + when : ""}.`
+            ? `${label}${paidNote} — marked by ${mark.paid_by || "?"}${when ? " on " + when : ""}.`
             : "Unpaid — select status.";
     }
 
@@ -5354,7 +5402,13 @@ modalPackageType.value = defaults.pkg || "-";
         sel.className = "select-payout-paid";
         sel.dataset.paidKey = paidKey;
         sel.dataset.paidAgent = cleanName;
-        PAYOUT_PAID_OPTIONS.forEach(({ value, label }) => {
+        // Box Office and the Monthly Contest summary also offer Paid in Advance.
+        const paidOptions = stage === "box_office_agent" || stage === "monthly_contest_total"
+            ? [...PAYOUT_PAID_OPTIONS.slice(0, 2),
+               { value: "paid_in_advance", label: "Paid in Advance" },
+               ...PAYOUT_PAID_OPTIONS.slice(2)]
+            : PAYOUT_PAID_OPTIONS;
+        paidOptions.forEach(({ value, label }) => {
             const opt = document.createElement("option");
             opt.value = value;
             opt.textContent = label;
@@ -5414,6 +5468,7 @@ modalPackageType.value = defaults.pkg || "-";
 
     function renderActiveSection() {
         showLoader(false);
+        rowCount.style.display = "";
         // Special cases restate their own row rather than adding one under it.
         foldSpecialCaseRows();
         // Lets the stylesheet draw the Basic & NFP tables' grid lines without
@@ -5461,6 +5516,23 @@ modalPackageType.value = defaults.pkg || "-";
                     state.filters.egaAward = "all";
                     if (egaAwardFilter) egaAwardFilter.value = "all";
                 }
+            }
+        }
+
+        if (boxOfficeAwardFilterGroup) {
+            const isBoxOfficeMonth = state.activeSection === "monthly_contest"
+                && (state.rawData?.sections?.monthly_contest || {}).kind === "box_office";
+            boxOfficeAwardFilterGroup.style.display = isBoxOfficeMonth ? "" : "none";
+            if (isBoxOfficeMonth) {
+                if (!state.filters.boxOfficeAwardUserPicked) {
+                    // The summary table is the default view (user, 4 Dec 2026).
+                    state.filters.boxOfficeAwardType = "all";
+                }
+                if (boxOfficeAwardFilter) boxOfficeAwardFilter.value = state.filters.boxOfficeAwardType || "all";
+            } else {
+                state.filters.boxOfficeAwardType = "all";
+                state.filters.boxOfficeAwardUserPicked = false;
+                if (boxOfficeAwardFilter) boxOfficeAwardFilter.value = "all";
             }
         }
 
@@ -6524,6 +6596,14 @@ modalPackageType.value = defaults.pkg || "-";
                     // ANP customer cell: the same System Details hover as the
                     // Basic & NFP table (user, 2026-11-18). system_details
                     // covers the whole year's invoices, not one month's.
+                    // ANP Collected Payment: the payments behind the figure.
+                    if (state.activeSection === "anp" && !isTotalRow && custName
+                        && String(colHeader).toLowerCase().trim() === "collected payment"
+                        && anpInvoicesForCustomer(custName).length) {
+                        attachAnpPaymentsHover(td, `Payments — ${custName}`,
+                            () => anpInvoicesForCustomer(custName).map(i => ({ invoice: i, customer: custName })), false);
+                    }
+
                     if (state.activeSection === "anp" && ci === customerIdx && !isTotalRow && custName) {
                         const sysInfo = getCustomerSystemTooltip(custName);
                         if (sysInfo) {
@@ -6616,6 +6696,238 @@ modalPackageType.value = defaults.pkg || "-";
      *  month's full figures for the money card. */
     /** ANP rows of agents whose Commission Price is above zero. The agent name
      *  sits on an agent's first row only, so rows are kept per agent block. */
+    /** ANP Collected Payment hover (user, 4 Dec 2026): how many payments each
+     *  invoice has, each one's paid-on and created-at date, and which is the
+     *  1st payment the column counts. Payments come from /api/anp-payments,
+     *  fetched on first hover and kept for the page's life. */
+    const anpPaymentCache = new Map();   // invoice number -> [payments]
+    let anpPayHoverToken = 0;
+
+    function anpInvoicesForCustomer(custName) {
+        return state.rawData?.sections?.anp?.customer_invoices?.[String(custName || "").trim().toLowerCase()] || [];
+    }
+
+    async function anpLoadPayments(invoices) {
+        const missing = invoices.filter(i => !anpPaymentCache.has(i));
+        if (missing.length) {
+            const res = await fetch(`/api/anp-payments?invoices=${encodeURIComponent(missing.join(","))}`);
+            const d = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(d.error || "Could not load payments");
+            missing.forEach(i => anpPaymentCache.set(i, (d.invoices || {})[i] || []));
+        }
+        return invoices.map(i => ({ invoice: i, payments: anpPaymentCache.get(i) || [] }));
+    }
+
+    function anpPaymentsHtml(groups, compact) {
+        const cell = "padding:2px 8px 2px 0;white-space:nowrap;";
+        const late = p => p.created_on && p.paid_on && p.created_on.slice(0, 7) > p.paid_on.slice(0, 7);
+        if (compact) {
+            // Summary Agent row: one line per invoice, its counted payment.
+            const rows = groups.map(g => {
+                const f = g.payments.find(p => p.first);
+                return `<tr><td style="${cell}">${escapeHtml(g.customer || "")}</td>
+                    <td style="${cell}">${escapeHtml(g.invoice)}</td>
+                    <td style="${cell}text-align:center;">${g.payments.length}</td>
+                    <td style="${cell}">${escapeHtml(f ? f.paid_on : "-")}</td>
+                    <td style="${cell}${f && late(f) ? "color:#f87171;font-weight:700;" : ""}">${escapeHtml(f ? f.created_on || "-" : "-")}</td>
+                    <td style="${cell}text-align:right;">${f ? formatRM(f.amount) : "-"}</td></tr>`;
+            }).join("");
+            return `<table style="border-collapse:collapse;font-size:12px;">
+                <thead><tr><th style="${cell}text-align:left;">Customer</th><th style="${cell}text-align:left;">Invoice</th>
+                <th style="${cell}">Payments</th><th style="${cell}text-align:left;">1st paid at</th>
+                <th style="${cell}text-align:left;">Created at</th><th style="${cell}text-align:right;">1st payment</th></tr></thead>
+                <tbody>${rows}</tbody></table>`;
+        }
+        return groups.map(g => {
+            const rows = g.payments.map((p, n) => `<tr${p.first ? ' style="font-weight:700;"' : ""}>
+                    <td style="${cell}">${n + 1}</td>
+                    <td style="${cell}">${escapeHtml(p.paid_on || "-")}</td>
+                    <td style="${cell}${late(p) ? "color:#f87171;" : ""}">${escapeHtml(p.created_on || "-")}</td>
+                    <td style="${cell}text-align:right;">${formatRM(p.amount)}</td>
+                    <td style="${cell}">${p.first ? "← counted" : ""}</td></tr>`).join("");
+            return `<div style="margin-bottom:8px;">
+                <div><strong>${escapeHtml(g.invoice)}</strong> — ${g.payments.length} payment${g.payments.length === 1 ? "" : "s"}</div>
+                ${g.payments.length ? `<table style="border-collapse:collapse;font-size:12px;margin-top:2px;">
+                    <thead><tr><th style="${cell}text-align:left;">#</th><th style="${cell}text-align:left;">Paid at</th>
+                    <th style="${cell}text-align:left;">Created at</th><th style="${cell}text-align:right;">Amount</th><th></th></tr></thead>
+                    <tbody>${rows}</tbody></table>` : ""}
+            </div>`;
+        }).join("");
+    }
+
+    /** Wires the hover onto a Collected Payment cell. `groupsOf` returns
+     *  [{invoice, customer}] for the cell. */
+    function attachAnpPaymentsHover(td, title, groupsOf, compact) {
+        let inside = false;
+        // The tooltip is capped at 440px for the formula hovers; these tables
+        // need more, and are kept on screen by measuring the real width.
+        const place = (e) => {
+            const el = getOrCreateCommCalcTooltip();
+            el.style.maxWidth = "720px";
+            moveCommCalcTooltip(e);
+            const vw = document.documentElement.clientWidth || window.innerWidth;
+            const w = el.offsetWidth;
+            if (vw && parseFloat(el.style.left) + w > vw - 10) el.style.left = `${Math.max(10, vw - w - 10)}px`;
+        };
+        const note = compact
+            ? "ANP counts the 1st payment on each invoice. Created at in red: keyed in a later month than paid."
+            : "Bold row is the 1st payment, the one ANP counts. Created at in red: keyed in a later month than paid.";
+        td.addEventListener("mouseenter", async (e) => {
+            inside = true;
+            const token = ++anpPayHoverToken;
+            const list = groupsOf();
+            if (!list.length) return;
+            let last = e;
+            td._anpLastEvent = (ev) => { last = ev; };
+            showCommCalcTooltip(e, { title, preformula: "Loading payments…" });
+            place(e);
+            try {
+                const loaded = await anpLoadPayments(list.map(g => g.invoice));
+                if (!inside || token !== anpPayHoverToken) return;
+                const groups = loaded.map((g, i) => ({ ...g, customer: list[i].customer }));
+                showCommCalcTooltip(last, { title, preformula: anpPaymentsHtml(groups, compact),
+                                            subtext: escapeHtml(note) });
+                place(last);
+            } catch (err) {
+                if (inside && token === anpPayHoverToken) {
+                    showCommCalcTooltip(last, { title, preformula: escapeHtml(err.message) });
+                    place(last);
+                }
+            }
+        });
+        td.addEventListener("mousemove", (e) => { if (td._anpLastEvent) td._anpLastEvent(e); place(e); });
+        td.addEventListener("mouseleave", () => {
+            inside = false;
+            hideCommCalcTooltip();
+            getOrCreateCommCalcTooltip().style.maxWidth = "";
+        });
+    }
+
+    /** Widens the shared tooltip for a table and keeps it on screen. */
+    function placeWideTooltip(e) {
+        const el = getOrCreateCommCalcTooltip();
+        // Wide enough for the whole table (user, 4 Dec 2026: the Cases hover
+        // cut its text off at 720px), never wider than the window.
+        el.style.maxWidth = "min(1100px, calc(100vw - 20px))";
+        el.style.width = "max-content";
+        moveCommCalcTooltip(e);
+        const vw = document.documentElement.clientWidth || window.innerWidth;
+        const vh = document.documentElement.clientHeight || window.innerHeight;
+        if (vw && parseFloat(el.style.left) + el.offsetWidth > vw - 10)
+            el.style.left = `${Math.max(10, vw - el.offsetWidth - 10)}px`;
+        if (vh && parseFloat(el.style.top) + el.offsetHeight > vh - 10)
+            el.style.top = `${Math.max(10, vh - el.offsetHeight - 10)}px`;
+    }
+
+    /** Star Performance Cases / EP Point hover: each case's line, ANS, the
+     *  rule, EP and cases, the totals, then the level ladder the cases are
+     *  read against. `lines` is [{c: customer, k: RES|COM, s: ANS, e: EP,
+     *  n: cases}] from star_lines_by_agent. */
+    function starCalcHtml(lines, totalCases, levels) {
+        const num = (v, d = 2) => Number(v || 0).toLocaleString("en-MY",
+            { minimumFractionDigits: d, maximumFractionDigits: 2 });
+        const cell = "padding:2px 8px 2px 0;white-space:nowrap;";
+        // Every column but Customer is centred (user, 4 Dec 2026).
+        const mid = "padding:2px 6px;white-space:nowrap;text-align:center;";
+        const rule = l => l.k === "COM"
+            ? "COM: 1st RM40k + 40% of rest; cases = EP ÷ 50,000 (1–6)"
+            : "RES: EP = Sales; 1 case";
+        const shown = lines.slice(0, 15);
+        const rows = shown.map(l => `<tr><td style="${cell}">${escapeHtml(l.c || "-")}</td>
+            <td style="${mid}">${escapeHtml(l.k)}</td>
+            <td style="${mid}">${num(l.s)}</td>
+            <td style="${mid}color:#94a3b8;font-size:11px;">${escapeHtml(rule(l))}</td>
+            <td style="${mid}">${num(l.e)}</td>
+            <td style="${mid}">${num(l.n, 0)}</td></tr>`).join("")
+            + (lines.length > shown.length
+                ? `<tr><td colspan="6" style="${cell}color:#94a3b8;">…and ${lines.length - shown.length} more case(s), in the totals</td></tr>` : "");
+        const sum = k => lines.reduce((t, l) => t + Number(l[k] || 0), 0);
+        const cases = Number(totalCases || sum("n"));
+        const ladder = (levels || []).map(([min, label, reward]) => {
+            const hit = cases >= min && !(levels.find(x => x[0] > min && cases >= x[0]));
+            return `<span style="${hit ? "color:#fbbf24;font-weight:700;" : "color:#94a3b8;"}">${escapeHtml(label)} ≥${min} = RM${reward}</span>`;
+        }).join(" · ");
+        return `<table style="border-collapse:collapse;font-size:12px;">
+            <thead><tr><th style="${cell}text-align:left;">Customer</th><th style="${mid}">Line</th>
+            <th style="${mid}">Sales</th><th style="${mid}">Rule</th>
+            <th style="${mid}">EP</th><th style="${mid}">Cases</th></tr></thead>
+            <tbody>${rows}</tbody>
+            <tfoot><tr style="font-weight:700;border-top:1px solid rgba(255,255,255,0.25);">
+                <td style="${cell}" colspan="2">Total (${lines.length} case${lines.length === 1 ? "" : "s"})</td>
+                <td style="${mid}">${num(sum("s"))}</td><td></td>
+                <td style="${mid}">${num(sum("e"))}</td>
+                <td style="${mid}">${num(cases, 0)}</td></tr></tfoot>
+        </table>
+        <div style="margin-top:6px;">EP is earned on Sales (100% paid: Commission Price; below: Sales Price). No EP multiplier in the contest.</div>
+        <div style="margin-top:4px;">${ladder}</div>`;
+    }
+
+    // Trilogy Grand Prize (RM) hover (user, 4 Dec 2026): each month's Star
+    // Performance Reward (cases x the month's reward per case, nothing under
+    // 2 cases), then the Grand Prize by Method 1 / Method 2, then the sum.
+    function trilogyCalcHtml(monthLabels, monthly, levels) {
+        const num = (v, d = 2) => Number(v || 0).toLocaleString("en-MY",
+            { minimumFractionDigits: d, maximumFractionDigits: 2 });
+        const mid = "padding:2px 8px;white-space:nowrap;text-align:center;";
+        const left = "padding:2px 8px 2px 0;white-space:nowrap;text-align:left;";
+        const perCase = c => c >= 10 ? ["★★★★★ Supreme", 600] : c >= 8 ? ["★★★★", 500]
+            : c >= 6 ? ["★★★", 400] : c >= 4 ? ["★★", 300] : c >= 2 ? ["★", 200] : ["below 2 cases", 0];
+        let spr = 0;
+        const monthRows = monthLabels.map((m, i) => {
+            const c = Number(monthly[i] || 0);
+            const [lvl, rate] = perCase(c);
+            const amt = c >= 2 ? c * rate : 0;
+            spr += amt;
+            return `<tr><td style="${left}">${escapeHtml(m)}</td><td style="${mid}">${num(c, 0)}</td>
+                <td style="${mid}">${escapeHtml(lvl)}</td><td style="${mid}">${rate ? "RM " + num(rate, 0) : "-"}</td>
+                <td style="${mid}">${num(amt)}</td></tr>`;
+        }).join("");
+        const lowest = Math.min(...monthly.map(Number));
+        const total = monthly.reduce((t, c) => t + Number(c || 0), 0);
+        const m1 = levels.find(lv => lowest >= lv[1]);
+        const m2 = levels.find(lv => total >= lv[2]);
+        const best = [m1, m2].filter(Boolean).sort((a, b) => b[0] - a[0])[0];
+        const prize = best ? Number(best[3]) : 0;
+        const lvTxt = lv => lv ? `${"★".repeat(lv[0])} = RM ${num(lv[3], 0)}` : "no level";
+        const hl = lv => lv && best && lv[0] === best[0] ? "color:#fbbf24;font-weight:700;" : "";
+        const ladder = levels.map(lv => `${"★".repeat(lv[0])} ${lv[1]} each month or ${lv[2]} combined = RM ${num(lv[3], 0)}`).join(" · ");
+        return `<div style="font-weight:700;margin-bottom:4px;">1. Star Performance Rewards</div>
+        <table style="border-collapse:collapse;font-size:12px;">
+            <thead><tr><th style="${left}">Month</th><th style="${mid}">Cases</th><th style="${mid}">Level</th>
+            <th style="${mid}">Per case</th><th style="${mid}">Reward (RM)</th></tr></thead>
+            <tbody>${monthRows}</tbody>
+            <tfoot><tr style="font-weight:700;border-top:1px solid rgba(255,255,255,0.25);">
+                <td style="${left}" colspan="4">Star Performance Rewards</td><td style="${mid}">${num(spr)}</td></tr></tfoot>
+        </table>
+        <div style="font-weight:700;margin:8px 0 4px;">2. Grand Prize (the higher method wins)</div>
+        <div style="${hl(m1)}">Method 1: lowest month ${num(lowest, 0)} cases → ${lvTxt(m1)}</div>
+        <div style="${hl(m2)}">Method 2: combined ${num(total, 0)} cases → ${lvTxt(m2)}</div>
+        <div>Grand Prize: RM ${num(prize)}</div>
+        <div style="font-weight:700;margin-top:8px;border-top:1px solid rgba(255,255,255,0.25);padding-top:4px;">
+            Trilogy Grand Prize = ${num(spr)} + ${num(prize)} = RM ${num(spr + prize)}</div>
+        <div style="margin-top:6px;color:#94a3b8;font-size:11px;">${escapeHtml(ladder)}</div>`;
+    }
+
+    // Trilogy Total Cases hover: each month's Star Performance cases, the
+    // lowest month (Method 1) and the combined total (Method 2).
+    function trilogyCasesHtml(monthLabels, monthly) {
+        const num = v => Number(v || 0).toLocaleString("en-MY", { maximumFractionDigits: 2 });
+        const mid = "padding:2px 10px;white-space:nowrap;text-align:center;";
+        const left = "padding:2px 10px 2px 0;white-space:nowrap;text-align:left;";
+        const total = monthly.reduce((t, c) => t + Number(c || 0), 0);
+        const lowest = Math.min(...monthly.map(Number));
+        const rows = monthLabels.map((m, i) => `<tr><td style="${left}">${escapeHtml(m)}</td>
+            <td style="${mid}">${num(monthly[i])}</td></tr>`).join("");
+        return `<table style="border-collapse:collapse;font-size:12px;">
+            <thead><tr><th style="${left}">Month</th><th style="${mid}">Cases</th></tr></thead>
+            <tbody>${rows}</tbody>
+            <tfoot><tr style="font-weight:700;border-top:1px solid rgba(255,255,255,0.25);">
+                <td style="${left}">Total</td><td style="${mid}">${num(total)}</td></tr></tfoot>
+        </table>
+        <div style="margin-top:6px;">Method 1 (lowest month): ${num(lowest)} · Method 2 (combined): ${num(total)}</div>
+        <div style="margin-top:4px;color:#94a3b8;font-size:11px;">Cases are each month's Star Performance cases to date (RES 1 case; COM EP ÷ 50,000, 1–6).</div>`;
+    }
+
     function anpRowsWithCommission(rows, headers) {
         const lower = (headers || []).map(h => String(h).toLowerCase().trim());
         const agentIdx = lower.indexOf("agent");
@@ -6795,10 +7107,28 @@ modalPackageType.value = defaults.pkg || "-";
             const tdAgent = document.createElement("td");
             tdAgent.textContent = resolveAgentName(agent);
             tr.appendChild(tdAgent);
-            [a.total ? formatRM(a.total) : "-", a.paid ? formatRM(a.paid) : "-", fmtPoints(a.ep), a.comm ? formatRM(a.comm) : "-"].forEach(v => {
+            [a.total ? formatRM(a.total) : "-", a.paid ? formatRM(a.paid) : "-", fmtPoints(a.ep), a.comm ? formatRM(a.comm) : "-"].forEach((v, vi) => {
                 const td = document.createElement("td");
                 td.className = "numeric";
                 td.textContent = v;
+                // Collected Payment: each invoice's 1st payment, with dates.
+                if (vi === 1 && a.paid) {
+                    attachAnpPaymentsHover(td, `Payments — ${resolveAgentName(agent)}`, () => {
+                        const out = [];
+                        let cur = "";
+                        rows.forEach(r => {
+                            const raw = agentIdx !== -1 && r[agentIdx] ? String(r[agentIdx]).trim() : "";
+                            if (raw) cur = raw;
+                            if (cur !== agent) return;
+                            const cust = customerIdx !== -1 && r[customerIdx] ? String(r[customerIdx]).trim() : "";
+                            if (!cust) return;
+                            anpInvoicesForCustomer(cust).forEach(i => {
+                                if (!out.some(o => o.invoice === i)) out.push({ invoice: i, customer: cust });
+                            });
+                        });
+                        return out;
+                    }, true);
+                }
                 tr.appendChild(td);
             });
             const tdPaid = document.createElement("td");
@@ -7305,11 +7635,522 @@ modalPackageType.value = defaults.pkg || "-";
     // Which team's agent breakdown is open on the Monthly Contest tab, or null
     // when none is. Table 3 is hidden until a team name in table 1 is clicked.
     let contestSelectedTeam = null;
+    let boxOfficeSelectedAgent = "";
+    let starPerformanceSelectedAgent = "";
+    let boxOfficeShowMoreAgents = false;
 
     // Table 1 names a team "Brazil Team" while table 3 says just "Brazil", so
     // the two are only comparable once the suffix is dropped.
     function contestTeamKey(val) {
         return String(val || "").trim().toLowerCase().replace(/\s+team$/, "");
+    }
+
+    // Box Office months show the month's EP rankings by agent and by customer.
+    // Cases and EP come from the Sales Report, worked out on the server.
+    // "All Award Types" on a Box Office month (user, 4 Dec 2026): one row per
+    // agent with the month's Star Performance Reward, Box Office Top 5 prize
+    // and Trilogy Grand Prize (to date), and their sum.
+    function renderBoxOfficeSummary(contestData, userObj, money) {
+        const col = (headers, re) => (headers || []).findIndex(h => re.test(String(h)));
+        const byAgent = new Map();
+        const touch = (name, type) => {
+            const agent = String(name || "").trim();
+            if (!agent) return null;
+            const key = agent.toLowerCase();
+            if (!byAgent.has(key)) byAgent.set(key, { agent, type: type || "", star: 0, box: 0, tri: 0 });
+            const item = byAgent.get(key);
+            if (!item.type && type) item.type = type;
+            return item;
+        };
+        const sH = contestData.star_headers || [];
+        const sA = col(sH, /^agent$/i), sT = col(sH, /^agent type$/i), sR = col(sH, /^reward/i);
+        (contestData.star_rows || []).forEach(r => {
+            const it = touch(r[sA], r[sT]);
+            if (it) it.star += Number(r[sR]) || 0;
+        });
+        const bH = contestData.headers || [];
+        const bA = col(bH, /^agent name$/i), bT = col(bH, /^agent type$/i), bP = col(bH, /^prize/i);
+        (contestData.rows || []).forEach(r => {
+            const it = touch(r[bA], r[bT]);
+            if (it) it.box += Number(r[bP]) || 0;
+        });
+        const tH = contestData.trilogy_headers || [];
+        const tA = col(tH, /^agent$/i), tT = col(tH, /^agent type$/i), tP = col(tH, /^trilogy grand prize/i);
+        (contestData.trilogy_rows || []).forEach(r => {
+            const it = touch(r[tA], r[tT]);
+            if (it) it.tri += Number(r[tP]) || 0;
+        });
+        let people = [...byAgent.values()].filter(p => {
+            if (userObj && userObj.filterAgentName !== null
+                && p.agent.toLowerCase() !== userObj.filterAgentName.toLowerCase().trim()) return false;
+            return matchesSearch(p.agent, "");
+        });
+        people.forEach(p => { p.total = p.star + p.box + p.tri; });
+        people = people.filter(p => p.total > 0);
+        // A to Z by agent name (user, 4 Dec 2026).
+        people.sort((a, b) => resolveAgentName(a.agent).localeCompare(
+            resolveAgentName(b.agent), undefined, { sensitivity: "base" }));
+
+        totalAgents.textContent = people.length;
+        const sC = col(sH, /^cases$/i);
+        totalCustomers.textContent = Number((contestData.star_rows || [])
+            .filter(r => people.some(p => p.agent.toLowerCase() === String(r[sA] || "").trim().toLowerCase()))
+            .reduce((n, r) => n + (Number(r[sC]) || 0), 0).toFixed(2))
+            .toLocaleString("en-MY", { maximumFractionDigits: 2 });
+        renderSectionTotalCards();
+        rowCount.textContent = "";
+        rowCount.style.display = "none";
+        if (!people.length) {
+            noDataView.classList.remove("hidden");
+            return;
+        }
+        noDataView.classList.add("hidden");
+
+        const amt = v => (Number(v) > 0 ? money(v) : "-");
+        const headers = ["Agent", "Agent Type", "Star Performance Reward (RM)",
+            "Box Office Top 5 (RM)", "Trilogy Grand Prize (RM)", "Total Monthly Contest (RM)"];
+        const shown = people.map(p => [p.agent, p.type, amt(p.star), amt(p.box), amt(p.tri), amt(p.total)]);
+        const sum = k => people.reduce((t, p) => t + p[k], 0);
+        shown.push(["Total", "", amt(sum("star")), amt(sum("box")), amt(sum("tri")), amt(sum("total"))]);
+
+        const wrapper = document.createElement("div");
+        wrapper.className = "dynamic-bonus-table-wrapper";
+        wrapper.style.cssText = "display:flex;flex-direction:column;gap:28px;padding:24px;";
+        // Paid column after Total Monthly Contest (user, 4 Dec 2026): Unpaid,
+        // Paid, Paid in Advance, Clawback, Clawback Collected, per agent.
+        const table = createBonusSubTable("Monthly Contest", headers, shown, new Set(), {
+            paidStage: "monthly_contest_total",
+            paidAfterHeader: "total monthly contest",
+        });
+        const tableEl = table.querySelector("table");
+        if (tableEl) {
+            headers.forEach((_, idx) => {
+                if (idx < 2) return;
+                const th = tableEl.querySelector(`thead th:nth-child(${idx + 1})`);
+                if (th) th.style.textAlign = "center";
+                tableEl.querySelectorAll("tbody tr").forEach(tr => {
+                    const td = tr.children[idx];
+                    if (td) td.style.textAlign = "center";
+                });
+            });
+            const last = tableEl.querySelector("tbody tr:last-child");
+            if (last) last.style.fontWeight = "700";
+        }
+        wrapper.appendChild(table);
+        tableContainer.appendChild(wrapper);
+    }
+
+    function renderBoxOfficeContest(contestData) {
+        // Rank sits just before the prize amount on screen; the server keeps
+        // its own column order for the exports.
+        const rawHeaders = contestData.headers || [];
+        const colOrder = rawHeaders.map((_, i) => i);
+        const rawRankIdx = rawHeaders.findIndex(h => /^rank$/i.test(h));
+        const rawPrizeIdx = rawHeaders.findIndex(h => /^prize/i.test(h));
+        if (rawRankIdx !== -1 && rawPrizeIdx !== -1 && rawRankIdx > rawPrizeIdx) {
+            colOrder.splice(rawRankIdx, 1);
+            colOrder.splice(rawPrizeIdx, 0, rawRankIdx);
+        }
+        const reorder = arr => colOrder.map(i => arr[i]);
+        const headers = reorder(rawHeaders).map(h => h === "Prize (RM)" ? "Prize Amount (RM)" : h);
+        const rankIdx = headers.findIndex(h => /^rank$/i.test(h));
+        const agentIdx = headers.findIndex(h => /agent name/i.test(h));
+        const casesIdx = headers.findIndex(h => /^cases$/i.test(h));
+        const epIdx = headers.findIndex(h => /^ep point$/i.test(h));
+        const prizeIdx = headers.findIndex(h => /^prize/i.test(h));
+        const userObj = USER_ROLES[state.currentUser];
+        const money = v => Number(v || 0).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        const awardType = state.filters.boxOfficeAwardType || "all";
+        // "All Award Types" (the default) is one summary row per agent, not
+        // the three award tables stacked (user, 4 Dec 2026).
+        const showSummary = awardType === "all";
+        const showBoxOffice = awardType === "box_office_top_5";
+        const showStarPerformance = awardType === "star_performance_reward";
+
+        const rows = showBoxOffice ? (contestData.rows || []).map(reorder).filter(row => {
+            const agentVal = String(row[agentIdx] || "").trim();
+            if (userObj && userObj.filterAgentName !== null
+                && agentVal.toLowerCase() !== userObj.filterAgentName.toLowerCase().trim()) {
+                return false;
+            }
+            return matchesSearch(agentVal, "");
+        }) : [];
+        const starHeaders = contestData.star_headers || [];
+        const starAgentIdx = starHeaders.findIndex(h => /^agent$/i.test(h));
+        const starCasesIdx = starHeaders.findIndex(h => /^cases$/i.test(h));
+        const starRows = showStarPerformance ? (contestData.star_rows || []).filter(row => {
+            const agentVal = String(row[starAgentIdx] || "").trim();
+            if (userObj && userObj.filterAgentName !== null
+                && agentVal.toLowerCase() !== userObj.filterAgentName.toLowerCase().trim()) {
+                return false;
+            }
+            return matchesSearch(agentVal, "");
+        }) : [];
+        const showTrilogy = awardType === "trilogy_grand_prize";
+        const trilogyHeaders = contestData.trilogy_headers || [];
+        const trilogyRows = showTrilogy ? (contestData.trilogy_rows || []).filter(row => {
+            const agentVal = String(row[0] || "").trim();
+            if (userObj && userObj.filterAgentName !== null
+                && agentVal.toLowerCase() !== userObj.filterAgentName.toLowerCase().trim()) {
+                return false;
+            }
+            return matchesSearch(agentVal, "");
+        }) : [];
+        const selectedStarAgent = starRows.find(row =>
+            String(row[starAgentIdx] || "").trim().toLowerCase() === starPerformanceSelectedAgent
+        );
+        if (!selectedStarAgent) starPerformanceSelectedAgent = "";
+        const rankValue = row => {
+            const rank = String(row[rankIdx] || "").trim();
+            if (/champion/i.test(rank)) return 1;
+            const match = rank.match(/\d+/);
+            return match ? Number(match[0]) : Number.POSITIVE_INFINITY;
+        };
+        rows.sort((a, b) => rankValue(a) - rankValue(b));
+        const visibleRows = boxOfficeShowMoreAgents ? rows : rows.slice(0, 5);
+
+        if (showSummary) {
+            renderBoxOfficeSummary(contestData, userObj, money);
+            return;
+        }
+
+        totalAgents.textContent = new Set([
+            ...rows.map(row => String(row[agentIdx] || "").trim().toLowerCase()),
+            ...starRows.map(row => String(row[starAgentIdx] || "").trim().toLowerCase()),
+            ...trilogyRows.map(row => String(row[0] || "").trim().toLowerCase()),
+        ].filter(Boolean)).size;
+        const trilogyTotalIdx = trilogyHeaders.findIndex(h => /^total cases$/i.test(h));
+        const sumCases = (list, idx) => Number(
+            list.reduce((n, r) => n + (Number(r[idx]) || 0), 0).toFixed(2)
+        ).toLocaleString("en-MY", { maximumFractionDigits: 2 });
+        totalCustomers.textContent = showBoxOffice
+            ? rows.reduce((n, r) => n + (Number(r[casesIdx]) || 0), 0)
+            : showStarPerformance
+                ? starRows.reduce((n, r) => n + (Number(r[starCasesIdx]) || 0), 0)
+                : sumCases(trilogyRows, trilogyTotalIdx);
+        renderSectionTotalCards();
+
+        const shown = visibleRows.map(row => row.map((v, i) => {
+            if (i === epIdx) return money(v);
+            if (i === prizeIdx) {
+                if (!(Number(v) > 0)) return "-";
+                return money(v);
+            }
+            return v;
+        }));
+
+        const customerHeaders = contestData.customer_headers || [];
+        const customerNameIdx = customerHeaders.findIndex(h => /customer name/i.test(h));
+        const customerEpIdx = customerHeaders.findIndex(h => /^ep point$/i.test(h));
+        const selectedAgent = visibleRows.find(row =>
+            String(row[agentIdx] || "").trim().toLowerCase() === boxOfficeSelectedAgent
+        );
+        if (!selectedAgent) boxOfficeSelectedAgent = "";
+        const selectedAgentKey = selectedAgent
+            ? String(selectedAgent[agentIdx] || "").trim().toLowerCase()
+            : "";
+        const customerRows = selectedAgent
+            ? ((contestData.customer_rows_by_agent || {})[selectedAgentKey] || []).filter(row =>
+                matchesSearch(String(row[customerNameIdx] || ""), "")
+            ).map(row => row.map((v, i) => i === customerEpIdx ? money(v) : v))
+            : [];
+
+        rowCount.textContent = "";
+        rowCount.style.display = "none";
+        if (rows.length === 0 && starRows.length === 0 && trilogyRows.length === 0) {
+            noDataView.classList.remove("hidden");
+            return;
+        }
+        noDataView.classList.add("hidden");
+
+        const wrapper = document.createElement("div");
+        wrapper.className = "dynamic-bonus-table-wrapper";
+        wrapper.style.display = "flex";
+        wrapper.style.flexDirection = "column";
+        wrapper.style.gap = "28px";
+        wrapper.style.padding = "24px";
+        if (showBoxOffice && rows.length > 0) {
+        const hint = document.createElement("div");
+        hint.style.cssText = "font-size:13px;color:var(--text-muted);";
+        hint.textContent = "Click an agent name to see that agent's top customers.";
+        wrapper.appendChild(hint);
+        const agentTable = createBonusSubTable("Box Office Top 5 by Agent", headers, shown, new Set(), {
+            selectable: true,
+            shownKey: boxOfficeSelectedAgent,
+            onSelect: (clickedKey) => {
+                boxOfficeSelectedAgent = clickedKey === boxOfficeSelectedAgent ? "" : clickedKey;
+                renderActiveSection();
+            },
+            paidStage: "box_office_agent",
+            paidAfterHeader: "prize amount",
+            paidColumnWidth: "",
+        });
+        const agentTableEl = agentTable.querySelector("table");
+        if (agentTableEl && prizeIdx !== -1) {
+            const prizeHeader = agentTableEl.querySelector(`thead th:nth-child(${prizeIdx + 1})`);
+            if (prizeHeader) prizeHeader.style.textAlign = "center";
+        }
+        if (agentTableEl && epIdx !== -1) {
+            const epHeader = agentTableEl.querySelector(`thead th:nth-child(${epIdx + 1})`);
+            if (epHeader) epHeader.style.textAlign = "center";
+            agentTableEl.querySelectorAll("tbody tr").forEach(tr => {
+                const epCell = tr.children[epIdx];
+                if (epCell) epCell.style.textAlign = "center";
+            });
+        }
+        if (agentTableEl && rankIdx !== -1) {
+            const rankHeader = agentTableEl.querySelector(`thead th:nth-child(${rankIdx + 1})`);
+            if (rankHeader) rankHeader.style.textAlign = "center";
+            agentTableEl.querySelectorAll("tbody tr").forEach(tr => {
+                const rankCell = tr.children[rankIdx];
+                if (rankCell) rankCell.style.textAlign = "center";
+            });
+        }
+        agentTable.querySelectorAll("tbody tr").forEach((tr, rowIdx) => {
+            const prizeCell = tr.children[prizeIdx];
+            if (!prizeCell) return;
+            prizeCell.style.textAlign = "left";
+            prizeCell.style.fontVariantNumeric = "tabular-nums";
+            const prizeContent = document.createElement("div");
+            prizeContent.style.display = "grid";
+            prizeContent.style.gridTemplateColumns = "88px max-content";
+            prizeContent.style.columnGap = "8px";
+            prizeContent.style.alignItems = "baseline";
+            prizeContent.style.justifyContent = "center";
+            const amount = document.createElement("span");
+            amount.textContent = Number(visibleRows[rowIdx][prizeIdx]) > 0
+                ? money(visibleRows[rowIdx][prizeIdx]) : "-";
+            amount.style.display = "inline-block";
+            amount.style.width = "88px";
+            amount.style.textAlign = "center";
+            amount.style.fontVariantNumeric = "tabular-nums";
+            prizeContent.appendChild(amount);
+            if (contestData.champion_extra) {
+                const isChampion = /champion/i.test(String(visibleRows[rowIdx]?.[rankIdx] || ""));
+                const poster = document.createElement("span");
+                poster.textContent = `+ ${contestData.champion_extra}`;
+                poster.style.whiteSpace = "nowrap";
+                if (!isChampion) poster.style.visibility = "hidden";
+                prizeContent.appendChild(poster);
+            }
+            prizeCell.replaceChildren(prizeContent);
+        });
+        wrapper.appendChild(agentTable);
+        if (rows.length > 5) {
+            const showMore = document.createElement("button");
+            showMore.type = "button";
+            showMore.className = "";
+            showMore.style.cssText = [
+                "align-self:flex-start",
+                "margin-top:12px",
+                "padding:0 16px",
+                "background:transparent",
+                "border:0",
+                "outline:none",
+                "box-shadow:none",
+                "color:var(--accent-blue)",
+                "font:inherit",
+                "font-weight:600",
+                "cursor:pointer",
+            ].join(";");
+            showMore.textContent = boxOfficeShowMoreAgents ? "Show less" : "Show more";
+            showMore.addEventListener("click", () => {
+                boxOfficeShowMoreAgents = !boxOfficeShowMoreAgents;
+                renderActiveSection();
+            });
+            wrapper.appendChild(showMore);
+        }
+        if (selectedAgent) {
+            const customerTable = createBonusSubTable(
+                `Box Office Top 5 by Customer — ${resolveAgentName(selectedAgent[agentIdx])}`,
+                customerHeaders,
+                customerRows
+            );
+            const customerEpIdx = customerHeaders.findIndex(h => /^ep point$/i.test(h));
+            const customerTableEl = customerTable.querySelector("table");
+            if (customerTableEl && customerEpIdx !== -1) {
+                const epHeader = customerTableEl.querySelector(`thead th:nth-child(${customerEpIdx + 1})`);
+                if (epHeader) epHeader.style.textAlign = "center";
+                customerTableEl.querySelectorAll("tbody tr").forEach(tr => {
+                    const epCell = tr.children[customerEpIdx];
+                    if (epCell) epCell.style.textAlign = "center";
+                });
+            }
+            wrapper.appendChild(customerTable);
+        }
+        }
+        if (showStarPerformance && starRows.length > 0) {
+            const starEpIdx = starHeaders.findIndex(h => /^ep point$/i.test(h));
+            const starRewardIdx = starHeaders.findIndex(h => /^reward/i.test(h));
+            const selectedStarKey = selectedStarAgent
+                ? String(selectedStarAgent[starAgentIdx] || "").trim().toLowerCase()
+                : "";
+            const starShown = starRows.map(row => row.map((v, i) => {
+                if (i === starCasesIdx) {
+                    return Number(v || 0).toLocaleString("en-MY", { maximumFractionDigits: 2 });
+                }
+                if (i === starEpIdx || i === starRewardIdx) return money(v);
+                return v;
+            }));
+            const starHint = document.createElement("div");
+            starHint.style.cssText = "font-size:13px;color:var(--text-muted);";
+            starHint.textContent = "Click an agent row to see their customers.";
+            wrapper.appendChild(starHint);
+            const starTable = createBonusSubTable("Star Performance Reward", starHeaders, starShown, new Set(), {
+                selectable: true,
+                shownKey: starPerformanceSelectedAgent,
+                onSelect: (clickedKey) => {
+                    starPerformanceSelectedAgent = clickedKey === starPerformanceSelectedAgent ? "" : clickedKey;
+                    renderActiveSection();
+                },
+            });
+            const starTableEl = starTable.querySelector("table");
+            if (starTableEl && starEpIdx !== -1) {
+                const epHeader = starTableEl.querySelector(`thead th:nth-child(${starEpIdx + 1})`);
+                if (epHeader) epHeader.style.textAlign = "center";
+                starTableEl.querySelectorAll("tbody tr").forEach(tr => {
+                    const epCell = tr.children[starEpIdx];
+                    if (epCell) epCell.style.textAlign = "center";
+                });
+            }
+            // Cases / EP Point hover: how the agent's cases and EP are worked
+            // out, case by case, like UP TO DATE EP POINT on the Sales Report
+            // (user, 4 Dec 2026). Table rows follow starRows one for one.
+            if (starTableEl) {
+                starTableEl.querySelectorAll("tbody tr").forEach((tr, i) => {
+                    const row = starRows[i];
+                    if (!row) return;
+                    const agent = String(row[starAgentIdx] || "").trim();
+                    const lines = (contestData.star_lines_by_agent || {})[agent.toLowerCase()];
+                    if (!lines || !lines.length) return;
+                    const info = {
+                        title: `${resolveAgentName(agent)} — ${Number(row[starCasesIdx] || 0).toLocaleString("en-MY", { maximumFractionDigits: 2 })} cases, EP ${money(row[starEpIdx])}`,
+                        preformula: starCalcHtml(lines, row[starCasesIdx], contestData.star_levels || []),
+                    };
+                    [starCasesIdx, starEpIdx].forEach(idx => {
+                        const td = tr.children[idx];
+                        if (!td) return;
+                        td.title = "";     // keep the row's click hint off this cell
+                        td.style.cursor = "help";
+                        td.addEventListener("mouseenter", (e) => {
+                            showCommCalcTooltip(e, info);
+                            placeWideTooltip(e);
+                        });
+                        td.addEventListener("mousemove", placeWideTooltip);
+                        td.addEventListener("mouseleave", () => {
+                            hideCommCalcTooltip();
+                            getOrCreateCommCalcTooltip().style.maxWidth = "";
+                            getOrCreateCommCalcTooltip().style.width = "";
+                        });
+                    });
+                });
+            }
+            wrapper.appendChild(starTable);
+            if (selectedStarAgent) {
+                const starCustomerHeaders = contestData.star_customer_headers || [];
+                const customerEpIdx = starCustomerHeaders.findIndex(h => /^ep point$/i.test(h));
+                const customerCasesIdx = starCustomerHeaders.findIndex(h => /^cases$/i.test(h));
+                const customerRewardIdx = starCustomerHeaders.findIndex(h => /^reward/i.test(h));
+                const customerRows = ((contestData.star_customer_rows_by_agent || {})[selectedStarKey] || [])
+                    .map(row => row.map((v, i) => {
+                        if (i === customerEpIdx || i === customerRewardIdx) return money(v);
+                        if (i === customerCasesIdx) {
+                            return Number(v || 0).toLocaleString("en-MY", { maximumFractionDigits: 2 });
+                        }
+                        return v;
+                    }));
+                const customerTable = createBonusSubTable(
+                    `Star Performance Reward by Customer — ${resolveAgentName(selectedStarAgent[starAgentIdx])}`,
+                    starCustomerHeaders,
+                    customerRows
+                );
+                const customerTableEl = customerTable.querySelector("table");
+                if (customerTableEl) {
+                    [customerEpIdx, customerCasesIdx].forEach(idx => {
+                        if (idx < 0) return;
+                        const header = customerTableEl.querySelector(`thead th:nth-child(${idx + 1})`);
+                        if (header) header.style.textAlign = "center";
+                        customerTableEl.querySelectorAll("tbody tr").forEach(tr => {
+                            const cell = tr.children[idx];
+                            if (cell) cell.style.textAlign = "center";
+                        });
+                    });
+                }
+                wrapper.appendChild(customerTable);
+            }
+        }
+        if (showTrilogy && trilogyRows.length > 0) {
+            // Oct-Dec cases to date. A star level is reached by its cases in
+            // every month (Method 1) or by the combined total (Method 2).
+            const moneyCols = trilogyHeaders
+                .map((h, i) => (/\(RM\)$/i.test(h) ? i : -1)).filter(i => i !== -1);
+            const caseCols = trilogyHeaders
+                .map((h, i) => (/cases$/i.test(h) ? i : -1)).filter(i => i !== -1);
+            const trilogyShown = trilogyRows.map(row => row.map((v, i) => {
+                if (caseCols.includes(i)) {
+                    return Number(v || 0).toLocaleString("en-MY", { maximumFractionDigits: 2 });
+                }
+                if (moneyCols.includes(i)) return Number(v) > 0 ? money(v) : "-";
+                return v;
+            }));
+            const trilogyTable = createBonusSubTable("Trilogy Grand Prize", trilogyHeaders, trilogyShown);
+            const trilogyTableEl = trilogyTable.querySelector("table");
+            if (trilogyTableEl) {
+                trilogyHeaders.forEach((_, idx) => {
+                    if (idx < 2) return;
+                    const header = trilogyTableEl.querySelector(`thead th:nth-child(${idx + 1})`);
+                    if (header) header.style.textAlign = "center";
+                    trilogyTableEl.querySelectorAll("tbody tr").forEach(tr => {
+                        const cell = tr.children[idx];
+                        if (cell) cell.style.textAlign = "center";
+                    });
+                });
+                // Trilogy Grand Prize (RM) hover: how the amount is made up.
+                const tgpIdx = trilogyHeaders.findIndex(h => /^trilogy grand prize/i.test(h));
+                const tMonths = contestData.trilogy_months || [];
+                const tLevels = contestData.trilogy_levels || [];
+                const tTotalIdx = trilogyHeaders.findIndex(h => /^total cases$/i.test(h));
+                const tMonthly = contestData.trilogy_monthly_by_agent || {};
+                const addHover = (td, info) => {
+                    td.title = "";
+                    td.style.cursor = "help";
+                    td.addEventListener("mouseenter", (e) => {
+                        showCommCalcTooltip(e, info);
+                        placeWideTooltip(e);
+                    });
+                    td.addEventListener("mousemove", placeWideTooltip);
+                    td.addEventListener("mouseleave", () => {
+                        hideCommCalcTooltip();
+                        getOrCreateCommCalcTooltip().style.maxWidth = "";
+                        getOrCreateCommCalcTooltip().style.width = "";
+                    });
+                };
+                trilogyTableEl.querySelectorAll("tbody tr").forEach((tr, i) => {
+                    const row = trilogyRows[i];
+                    if (!row) return;
+                    const agent = String(row[0] || "").trim();
+                    const monthly = tMonthly[agent.toLowerCase()];
+                    if (!monthly || monthly.length !== tMonths.length) return;
+                    // Total Cases hover: the Oct / Nov / Dec cases (user, 4 Dec 2026).
+                    const totalTd = tTotalIdx !== -1 ? tr.children[tTotalIdx] : null;
+                    if (totalTd) {
+                        addHover(totalTd, {
+                            title: `${resolveAgentName(agent)} — Total Cases ${Number(row[tTotalIdx] || 0).toLocaleString("en-MY", { maximumFractionDigits: 2 })}`,
+                            preformula: trilogyCasesHtml(tMonths, monthly),
+                        });
+                    }
+                    const tgpTd = tgpIdx !== -1 && tLevels.length ? tr.children[tgpIdx] : null;
+                    if (tgpTd) {
+                        addHover(tgpTd, {
+                            title: `${resolveAgentName(agent)} — Trilogy Grand Prize RM ${money(row[tgpIdx])}`,
+                            preformula: trilogyCalcHtml(tMonths, monthly, tLevels),
+                        });
+                    }
+                });
+            }
+            wrapper.appendChild(trilogyTable);
+        }
+        tableContainer.appendChild(wrapper);
     }
 
     function renderMonthlyContest(contestData) {
@@ -7319,6 +8160,11 @@ modalPackageType.value = defaults.pkg || "-";
             totalAgents.textContent = "0";
             totalCustomers.textContent = "0";
             renderSectionTotalCards();
+            return;
+        }
+
+        if (contestData.kind === "box_office") {
+            renderBoxOfficeContest(contestData);
             return;
         }
 
@@ -7545,7 +8391,11 @@ modalPackageType.value = defaults.pkg || "-";
             const thPaid = document.createElement("th");
             thPaid.textContent = "Paid";
             thPaid.style.textAlign = "center";
-            thPaid.style.width = "145px";
+            if (!Object.prototype.hasOwnProperty.call(opts, "paidColumnWidth")) {
+                thPaid.style.width = "145px";
+            } else if (opts.paidColumnWidth) {
+                thPaid.style.width = opts.paidColumnWidth;
+            }
             thPaid.title = "Select payout status (Unpaid, Paid, Clawback, Clawback Collected).";
             return thPaid;
         };
@@ -8452,6 +9302,24 @@ modalPackageType.value = defaults.pkg || "-";
                     </ul>
                 `;
             }
+        } else if (state.activeSection === "monthly_contest"
+                   && state.rawData && state.rawData.sections
+                   && (state.rawData.sections.monthly_contest || {}).kind === "box_office") {
+            const bo = state.rawData.sections.monthly_contest;
+            const rm = v => "RM " + Number(v || 0).toLocaleString("en-MY");
+            const places = ["Champion", "2nd", "3rd", "4th", "5th"];
+            content = `
+                <b>${bo.title || "Box Office Top 5"} Rules:</b>
+                <ul>
+                    <li>Individuals are ranked by their monthly EP, with the following prizes:
+                        <ul>
+                            ${(bo.prizes || []).map((p, i) => `<li>${places[i] || (i + 1) + "th"} = ${rm(p)}</li>`).join("")}
+                        </ul>
+                    </li>
+                    <li><b>Qualification:</b> At least ${bo.min_cases} cases and ${rm(bo.min_ep)} EP in the month</li>
+                    ${bo.champion_extra ? `<li>The Champion also receives a ${String(bo.champion_extra).toLowerCase()}</li>` : ""}
+                </ul>
+            `;
         } else if (state.activeSection === "monthly_contest") {
             content = `
                 <b>Monthly Contest Rules:</b>

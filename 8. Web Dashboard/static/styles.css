@@ -216,7 +216,7 @@ body {
     padding: 0;
 }
 
-.nav-list li.nav-link-item > a {
+.nav-list li.nav-link-item>a {
     display: flex;
     align-items: center;
     gap: 12px;
@@ -430,7 +430,7 @@ body {
     display: contents;
 }
 
-.metrics-row > .metric-card,
+.metrics-row>.metric-card,
 .rate-cards-group .rate-card {
     height: 100%;
     min-height: 96px;
@@ -798,7 +798,9 @@ body {
 }
 
 @keyframes spin {
-    to { transform: rotate(360deg); }
+    to {
+        transform: rotate(360deg);
+    }
 }
 
 .loader-overlay p {
@@ -922,6 +924,7 @@ body {
     cursor: pointer;
     transition: var(--transition);
 }
+
 .note-box-clickable:hover {
     background-color: rgba(255, 255, 255, 0.08);
     border-color: rgba(255, 255, 255, 0.2);
@@ -931,11 +934,13 @@ body {
 .note-modal-content {
     max-width: 640px;
 }
+
 .note-modal-body {
     max-height: 70vh;
     overflow-y: auto;
     gap: 16px;
 }
+
 .note-modal-section {
     background-color: rgba(37, 99, 235, 0.04);
     border: 1px solid var(--border-color);
@@ -946,14 +951,17 @@ body {
     line-height: 1.7;
     color: var(--text-main);
 }
+
 .note-modal-section b {
     color: var(--text-main);
 }
+
 .note-modal-section ul {
     margin-left: 18px;
     margin-top: 6px;
     margin-bottom: 6px;
 }
+
 .note-modal-section li {
     margin-bottom: 6px;
 }
@@ -1006,7 +1014,9 @@ body {
 }
 
 .modal-header,
-.modal-footer { flex: 0 0 auto; }
+.modal-footer {
+    flex: 0 0 auto;
+}
 
 /* Report Preview: nearly the whole window, so the PDF can be read in place
    rather than in the shared 500px dialog (2026-10-23). The body is the one
@@ -1032,8 +1042,15 @@ body {
 }
 
 @keyframes modalSlide {
-    from { transform: translateY(20px); opacity: 0; }
-    to { transform: translateY(0); opacity: 1; }
+    from {
+        transform: translateY(20px);
+        opacity: 0;
+    }
+
+    to {
+        transform: translateY(0);
+        opacity: 1;
+    }
 }
 
 .modal-header {
@@ -1081,10 +1098,23 @@ body {
    chrome rather than the controls, so less of the dialog is spent on padding
    and more fields fit before anything needs scrolling. */
 @media (max-height: 780px) {
-    .modal-body { padding: 14px 20px; gap: 11px; }
-    .modal-header { padding: 11px 20px; }
-    .modal-footer { padding: 11px 20px; }
-    .modal { padding: 8px; }
+    .modal-body {
+        padding: 14px 20px;
+        gap: 11px;
+    }
+
+    .modal-header {
+        padding: 11px 20px;
+    }
+
+    .modal-footer {
+        padding: 11px 20px;
+    }
+
+    .modal {
+        padding: 8px;
+    }
+
     .modal-content:not(.slip-modal-content) {
         max-height: calc(100vh - 16px);
         max-height: calc(100dvh - 16px);
@@ -1200,7 +1230,7 @@ body {
     background: #eff6ff;
 }
 
-.customer-search-result + .customer-search-result {
+.customer-search-result+.customer-search-result {
     border-top: 1px solid #e2e8f0;
 }
 
@@ -1274,6 +1304,7 @@ body {
     resize: vertical;
     font-family: inherit;
 }
+
 .form-row textarea:focus {
     border-color: var(--accent-blue);
     box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.1);
@@ -1295,6 +1326,7 @@ body {
     justify-content: center;
     transition: var(--transition);
 }
+
 .btn-special-case-inline:hover {
     background-color: var(--accent-blue-hover);
     transform: scale(1.15);
@@ -1306,7 +1338,8 @@ body {
     gap: 6px;
 }
 
-.btn-edit-case, .btn-delete-case {
+.btn-edit-case,
+.btn-delete-case {
     border: none;
     border-radius: 4px;
     width: 20px;
@@ -1323,6 +1356,7 @@ body {
     background-color: #e2e8f0;
     color: #475569;
 }
+
 .btn-edit-case:hover {
     background-color: #cbd5e1;
     transform: scale(1.15);
@@ -1334,6 +1368,7 @@ body {
     font-size: 15px;
     font-weight: bold;
 }
+
 .btn-delete-case:hover {
     background-color: #fca5a5;
     transform: scale(1.15);
@@ -1478,30 +1513,65 @@ body {
 }
 
 /* Tier row colours – match main table */
-.agent-summary-inline-table .senior-bg td  { background-color: #E0F2FE !important; }
-.agent-summary-inline-table .management-bg td { background-color: #BAE6FD !important; }
+.agent-summary-inline-table .senior-bg td {
+    background-color: #E0F2FE !important;
+}
+
+.agent-summary-inline-table .management-bg td {
+    background-color: #BAE6FD !important;
+}
+
 .agent-summary-inline-table .consultant-bg td,
-.agent-summary-inline-table .executive-bg td { background-color: #F0F9FF !important; }
-.agent-summary-inline-table .unset-bg td { background-color: #FEF3C7 !important; }
+.agent-summary-inline-table .executive-bg td {
+    background-color: #F0F9FF !important;
+}
+
+.agent-summary-inline-table .unset-bg td {
+    background-color: #FEF3C7 !important;
+}
 
 /* Basic & NFP: clicking an agent shows their customers in Summary Agent by
    Customer below; the agent shown is highlighted. */
 .agent-summary-inline-table tr.summary-agent-clickable,
-.dashboard-table tr.summary-agent-clickable { cursor: pointer; }
+.dashboard-table tr.summary-agent-clickable {
+    cursor: pointer;
+}
+
 .agent-summary-inline-table tr.summary-agent-selected td,
 .dashboard-table tr.summary-agent-selected td {
     background-color: #c7d2fe !important;
     font-weight: 600;
 }
-.agent-summary-inline-table .ogm-bg td  { background-color: rgba(30, 58, 138, 0.28) !important; }
-.agent-summary-inline-table .oum-bg td  { background-color: rgba(30, 58, 138, 0.16) !important; }
-.agent-summary-inline-table .osa-bg td  { background-color: rgba(30, 58, 138, 0.07) !important; }
-.agent-summary-inline-table .total-bg td { background-color: #F8FAFB !important; font-weight: bold; }
-.agent-summary-inline-table .all-internal-bg td { background-color: #E0F2FE !important; }
-.agent-summary-inline-table .all-outsource-bg td { background-color: rgba(30, 58, 138, 0.16) !important; }
+
+.agent-summary-inline-table .ogm-bg td {
+    background-color: rgba(30, 58, 138, 0.28) !important;
+}
+
+.agent-summary-inline-table .oum-bg td {
+    background-color: rgba(30, 58, 138, 0.16) !important;
+}
+
+.agent-summary-inline-table .osa-bg td {
+    background-color: rgba(30, 58, 138, 0.07) !important;
+}
+
+.agent-summary-inline-table .total-bg td {
+    background-color: #F8FAFB !important;
+    font-weight: bold;
+}
+
+.agent-summary-inline-table .all-internal-bg td {
+    background-color: #E0F2FE !important;
+}
+
+.agent-summary-inline-table .all-outsource-bg td {
+    background-color: rgba(30, 58, 138, 0.16) !important;
+}
 
 .agent-summary-inline-table td.numeric,
-.agent-summary-inline-table th.numeric { text-align: right; }
+.agent-summary-inline-table th.numeric {
+    text-align: right;
+}
 
 .agent-summary-inline-divider {
     border: none;
@@ -1557,8 +1627,10 @@ body {
 }
 
 .clickable-special-case:hover {
-    background-color: #eff6ff !important; /* Soft premium blue hover */
-    color: #2563eb !important; /* Premium brand blue text hover */
+    background-color: #eff6ff !important;
+    /* Soft premium blue hover */
+    color: #2563eb !important;
+    /* Premium brand blue text hover */
     text-decoration: underline;
 }
 
@@ -1793,28 +1865,37 @@ body {
     font-weight: 700;
     font-size: 12px;
 }
+
 .medal-badge.gold {
-    background-color: #FEF08A; /* Soft Yellow */
+    background-color: #FEF08A;
+    /* Soft Yellow */
     color: #854D0E;
     border: 1px solid #FACC15;
 }
+
 .medal-badge.silver {
-    background-color: #F1F5F9; /* Soft Gray */
+    background-color: #F1F5F9;
+    /* Soft Gray */
     color: #334155;
     border: 1px solid #CBD5E1;
 }
+
 .medal-badge.bronze {
-    background-color: #FFEDD5; /* Soft Orange/Bronze */
+    background-color: #FFEDD5;
+    /* Soft Orange/Bronze */
     color: #9A3412;
     border: 1px solid #FB923C;
 }
 
 /* Captain row background color */
 .captain-bg td {
-    background-color: #FEFCF3 !important; /* Very soft amber */
+    background-color: #FEFCF3 !important;
+    /* Very soft amber */
 }
+
 .captain-bg:hover td {
-    background-color: #FEF9E7 !important; /* Slightly darker amber on hover */
+    background-color: #FEF9E7 !important;
+    /* Slightly darker amber on hover */
 }
 
 /* Agent-name cells carrying a role hover. The dotted underline is the only
@@ -1913,23 +1994,40 @@ body {
     min-width: 132px;
     max-width: 150px;
 }
-.select-payout-paid:hover { border-color: #94a3b8; }
+
+.select-payout-paid:hover {
+    border-color: #94a3b8;
+}
+
 .select-payout-paid.status-paid {
     background: #dcfce7;
     color: #166534;
     border-color: #86efac;
 }
+
+.select-payout-paid.status-paid_in_advance {
+    background: #fef3c7;
+    color: #92400e;
+    border-color: #fcd34d;
+}
+
 .select-payout-paid.status-clawback {
     background: #fee2e2;
     color: #991b1b;
     border-color: #fca5a5;
 }
+
 .select-payout-paid.status-clawback_collected {
     background: #dcfce7;
     color: #166534;
     border-color: #86efac;
 }
-.select-payout-paid:disabled { opacity: 0.6; cursor: wait; }
+
+.select-payout-paid:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+
 .select-payout-paid option {
     background: #fff;
     color: #0f172a;
@@ -1947,14 +2045,26 @@ body {
     cursor: pointer;
     min-width: 62px;
 }
-.btn-payout-paid:hover { border-color: #94a3b8; color: #334155; }
+
+.btn-payout-paid:hover {
+    border-color: #94a3b8;
+    color: #334155;
+}
+
 .btn-payout-paid.is-paid {
     background: #dcfce7;
     color: #166534;
     border-color: #86efac;
 }
-.btn-payout-paid.is-paid:hover { background: #bbf7d0; }
-.btn-payout-paid:disabled { opacity: 0.6; cursor: wait; }
+
+.btn-payout-paid.is-paid:hover {
+    background: #bbf7d0;
+}
+
+.btn-payout-paid:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
 
 .btn-commission-slip:hover {
     background-color: #eff6ff !important;
@@ -2040,6 +2150,7 @@ body {
 .slip-agent-info-card div {
     margin-bottom: 3px;
 }
+
 .slip-agent-info-card div:last-child {
     margin-bottom: 0;
 }
@@ -2253,8 +2364,13 @@ body {
     margin-left: 6px;
 }
 
-.slip-ic-status.ok { color: #16a34a; }
-.slip-ic-status.err { color: #dc2626; }
+.slip-ic-status.ok {
+    color: #16a34a;
+}
+
+.slip-ic-status.err {
+    color: #dc2626;
+}
 
 /* Editable slip notes (admins): a dashed box on screen, plain when printed. */
 .slip-notes-editable[contenteditable="true"] {
@@ -2264,6 +2380,7 @@ body {
     min-height: 2.8em;
     cursor: text;
 }
+
 .slip-notes-editable[contenteditable="true"]:focus {
     outline: none;
     border-color: var(--accent-blue, #2563eb);
@@ -2271,6 +2388,7 @@ body {
 }
 
 @media print {
+
     /* Zero page margin: the browser prints its header and footer (date,
        page title, URL, page number) inside the page margin, so with none
        there is nowhere to put them. The white space moves into the slip
@@ -2287,9 +2405,11 @@ body {
         padding: 0 !important;
         min-width: 0 !important;
     }
+
     .slip-ic-status {
         display: none !important;
     }
+
     .slip-notes-editable {
         border: none !important;
         background: none !important;
@@ -2297,7 +2417,8 @@ body {
         min-height: 0 !important;
     }
 
-    html, body {
+    html,
+    body {
         height: auto !important;
         overflow: visible !important;
         background: #ffffff !important;
@@ -2306,7 +2427,7 @@ body {
     /* Drop every other top-level section (sidebar, other modals) from layout
        entirely — display:none rather than visibility:hidden, so their boxes
        stop occupying space and can't push the slip onto a blank page. */
-    body > *:not(#commissionSlipModal) {
+    body>*:not(#commissionSlipModal) {
         display: none !important;
     }
 
@@ -2320,6 +2441,7 @@ body {
         padding: 0 !important;
         backdrop-filter: none !important;
     }
+
     .modal-header,
     .slip-actions-bar {
         display: none !important;
@@ -2356,6 +2478,7 @@ body {
     .slip-totals-table * {
         color: #000000 !important;
     }
+
     /* The Amount Payable label is white-on-navy on screen; black text needs
        a light fill to stay readable when background graphics print. */
     .slip-totals-table td.label-cell {
@@ -2366,9 +2489,11 @@ body {
     .slip-table {
         page-break-inside: auto;
     }
+
     .slip-table tr {
         page-break-inside: avoid;
     }
+
     .slip-summary-footer,
     .slip-agent-info-card,
     .slip-header-letterhead {
@@ -2434,7 +2559,9 @@ body {
     transition: var(--transition);
 }
 
-.nav-sublist a:hover { color: #f1f5f9; }
+.nav-sublist a:hover {
+    color: #f1f5f9;
+}
 
 .metric-delta {
     display: block;
@@ -2442,9 +2569,18 @@ body {
     font-size: 12px;
     font-weight: 600;
 }
-.metric-delta.up { color: #1F8A4C; }
-.metric-delta.down { color: #C6432E; }
-.metric-delta.flat { color: var(--text-muted); }
+
+.metric-delta.up {
+    color: #1F8A4C;
+}
+
+.metric-delta.down {
+    color: #C6432E;
+}
+
+.metric-delta.flat {
+    color: var(--text-muted);
+}
 
 .overview-grid {
     display: grid;
@@ -2452,7 +2588,9 @@ body {
     gap: 24px;
 }
 
-.overview-panel { padding-bottom: 18px; }
+.overview-panel {
+    padding-bottom: 18px;
+}
 
 .payout-bar {
     display: flex;
@@ -2462,9 +2600,13 @@ body {
     margin: 0 24px 16px;
 }
 
-.payout-seg { height: 100%; }
+.payout-seg {
+    height: 100%;
+}
 
-.payout-legend { padding: 0 24px; }
+.payout-legend {
+    padding: 0 24px;
+}
 
 .payout-legend-row {
     display: flex;
@@ -2474,14 +2616,39 @@ body {
     font-size: 13.5px;
     border-bottom: 1px solid var(--border-color);
 }
-.payout-legend-row:last-child { border-bottom: none; }
 
-.payout-dot { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
-.payout-name { flex: 1; color: var(--text-main); }
-.payout-pct { color: var(--text-muted); font-size: 12.5px; min-width: 46px; text-align: right; }
-.payout-amt { min-width: 108px; text-align: right; font-variant-numeric: tabular-nums; }
+.payout-legend-row:last-child {
+    border-bottom: none;
+}
 
-.top-performers { padding: 0 24px; }
+.payout-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    flex-shrink: 0;
+}
+
+.payout-name {
+    flex: 1;
+    color: var(--text-main);
+}
+
+.payout-pct {
+    color: var(--text-muted);
+    font-size: 12.5px;
+    min-width: 46px;
+    text-align: right;
+}
+
+.payout-amt {
+    min-width: 108px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.top-performers {
+    padding: 0 24px;
+}
 
 .top-row {
     display: flex;
@@ -2491,20 +2658,63 @@ body {
     font-size: 13.5px;
     border-bottom: 1px solid var(--border-color);
 }
-.top-row:last-child { border-bottom: none; }
 
-.top-rank { color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.top-tag { font-size: 10.5px; font-weight: 700; letter-spacing: 0.4px; }
-.top-tag.int { color: #0B6350; }
-.top-tag.out { color: #B54A1D; }
-.top-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.top-amt { font-variant-numeric: tabular-nums; }
+.top-row:last-child {
+    border-bottom: none;
+}
 
-.rank-badge { font-size: 11.5px; font-weight: 700; min-width: 34px; text-align: right; }
-.rank-badge.up { color: #1F8A4C; }
-.rank-badge.down { color: #C6432E; }
-.rank-badge.new { color: #B5651D; }
-.rank-badge.flat { color: #94a3b8; }
+.top-rank {
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.top-tag {
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+}
+
+.top-tag.int {
+    color: #0B6350;
+}
+
+.top-tag.out {
+    color: #B54A1D;
+}
+
+.top-name {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.top-amt {
+    font-variant-numeric: tabular-nums;
+}
+
+.rank-badge {
+    font-size: 11.5px;
+    font-weight: 700;
+    min-width: 34px;
+    text-align: right;
+}
+
+.rank-badge.up {
+    color: #1F8A4C;
+}
+
+.rank-badge.down {
+    color: #C6432E;
+}
+
+.rank-badge.new {
+    color: #B5651D;
+}
+
+.rank-badge.flat {
+    color: #94a3b8;
+}
 
 /* ── Sales Report ─────────────────────────────────────────────────────────────
    The printed ledger has 24 columns, so this table opts out of the fixed
@@ -2520,7 +2730,10 @@ body {
     color: var(--text-muted);
     margin: 28px 0 12px;
 }
-.sr-section-title:first-child { margin-top: 4px; }
+
+.sr-section-title:first-child {
+    margin-top: 4px;
+}
 
 /* One line naming the two abbreviations the month columns repeat. */
 .sr-legend {
@@ -2528,22 +2741,50 @@ body {
     font-size: 12.5px;
     color: var(--text-muted);
 }
-.sr-legend strong { color: var(--text-main); font-weight: 600; }
-.sr-legend-hint { font-style: italic; }
+
+.sr-legend strong {
+    color: var(--text-main);
+    font-weight: 600;
+}
+
+.sr-legend-hint {
+    font-style: italic;
+}
 
 /* Hidden columns (right-click a header), and the double line Excel draws
    where they were: double-click it to bring them back. */
-.sr-table .sr-col-hidden { display: none; }
+.sr-table .sr-col-hidden {
+    display: none;
+}
+
 .sr-table th.sr-unhide-left,
-.sr-table th.sr-unhide-right { cursor: col-resize; }
+.sr-table th.sr-unhide-right {
+    cursor: col-resize;
+}
+
 .sr-table th.sr-unhide-left::before,
 .sr-table th.sr-unhide-right::after {
-    content: ""; position: absolute; top: 0; bottom: 0; width: 2px;
-    border-left: 1.5px solid #2563EB; border-right: 1.5px solid #2563EB;
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    border-left: 1.5px solid #2563EB;
+    border-right: 1.5px solid #2563EB;
 }
-.sr-table th.sr-unhide-left::before { left: 0; }
-.sr-table th.sr-unhide-right::after { right: 0; }
-.sr-table thead th { position: relative; }
+
+.sr-table th.sr-unhide-left::before {
+    left: 0;
+}
+
+.sr-table th.sr-unhide-right::after {
+    right: 0;
+}
+
+.sr-table thead th {
+    position: relative;
+}
+
 .sr-col-menu {
     position: fixed;
     z-index: 950;
@@ -2554,6 +2795,7 @@ body {
     border-radius: 8px;
     box-shadow: 0 10px 28px rgba(15, 23, 42, 0.18);
 }
+
 .sr-col-menu button {
     display: block;
     width: 100%;
@@ -2567,13 +2809,24 @@ body {
     text-align: left;
     cursor: pointer;
 }
-.sr-col-menu button:hover { background: rgba(37, 99, 235, 0.08); }
 
-.sr-block { margin-bottom: 18px; }
+.sr-col-menu button:hover {
+    background: rgba(37, 99, 235, 0.08);
+}
+
+.sr-block {
+    margin-bottom: 18px;
+}
 
 /* Customer list under the report: the date columns centre. */
-.sr-cust-table td.sr-cust-date { text-align: center; }
-.sr-cust-table td.sr-cust-none { text-align: center; font-style: italic; }
+.sr-cust-table td.sr-cust-date {
+    text-align: center;
+}
+
+.sr-cust-table td.sr-cust-none {
+    text-align: center;
+    font-style: italic;
+}
 
 .sr-table {
     table-layout: auto;
@@ -2590,12 +2843,17 @@ body {
 }
 
 /* Grouped month headers sit above their own NOC/ANS pair, so they centre. */
-.sr-table thead tr:first-child th { text-align: center; }
+.sr-table thead tr:first-child th {
+    text-align: center;
+}
 
 /* A thin grey grid on every Sales Report cell. The page-wide rule leaves
    report cells borderless (white on white); the heavier lines stay: black
    under the headings, grey above SUBTOTAL, red above the section TOTAL. */
-.report-page .sr-table td { border: 1px solid #D9DEE5; }
+.report-page .sr-table td {
+    border: 1px solid #D9DEE5;
+}
+
 .report-page .sr-table th {
     border-top: 1px solid #D9DEE5;
     border-left: 1px solid #D9DEE5;
@@ -2603,7 +2861,10 @@ body {
 }
 
 .sr-table th.sr-no,
-.sr-table td.sr-no { width: 38px; text-align: center; }
+.sr-table td.sr-no {
+    width: 38px;
+    text-align: center;
+}
 
 .sr-table th.sr-name,
 .sr-table td.sr-name {
@@ -2614,7 +2875,9 @@ body {
 }
 
 /* A Fast Track agent's name on the main tables (user, 30 Oct 2026). */
-.sr-table td.sr-name.sr-fast-track { background-color: #BFDBFE; }
+.sr-table td.sr-name.sr-fast-track {
+    background-color: #BFDBFE;
+}
 
 /* The nude "all invoices full payment" shade, as a key in the case panel. */
 .sr-tip-paid-swatch {
@@ -2634,7 +2897,9 @@ body {
     letter-spacing: 0.4px;
 }
 
-.sr-table td.sr-strong { font-weight: 700; }
+.sr-table td.sr-strong {
+    font-weight: 700;
+}
 
 .sr-table td.sr-qualified {
     text-align: center;
@@ -2643,11 +2908,15 @@ body {
     background-color: #E7F5F0;
 }
 
-.sr-table td.sr-short { color: #B54A1D; }
+.sr-table td.sr-short {
+    color: #B54A1D;
+}
 
 /* A dash standing in for data nobody has entered yet, as opposed to a
    real zero. Muted so a row of them reads as "not recorded". */
-.sr-table .sr-muted { color: var(--text-muted); }
+.sr-table .sr-muted {
+    color: var(--text-muted);
+}
 
 .sr-table tr.sr-subtotal td {
     font-weight: 700;
@@ -2658,21 +2927,35 @@ body {
 /* Column bands: TOTAL green, ACC blue, UP TO DATE EP POINT beige. The
    subtotal row takes a deeper shade of each so it still reads as a total. */
 .sr-table th.sr-col-total,
-.sr-table td.sr-col-total { background-color: #E6F4EA; }
+.sr-table td.sr-col-total {
+    background-color: #E6F4EA;
+}
+
 .sr-table th.sr-col-acc,
-.sr-table td.sr-col-acc { background-color: #E3EEFB; }
+.sr-table td.sr-col-acc {
+    background-color: #E3EEFB;
+}
+
 /* Branch breakdown under the Sales Report's Internal / Outsource cards. One
    line per branch (name, agents and cases, sales) when the card is wide
    enough; in a narrow card the agents and cases drop under the name so the
    amounts never get squeezed. */
-.metric-card.sr-has-branches { align-items: flex-start; }
-.metric-card.sr-has-branches .metric-details { flex: 1; min-width: 0; }
+.metric-card.sr-has-branches {
+    align-items: flex-start;
+}
+
+.metric-card.sr-has-branches .metric-details {
+    flex: 1;
+    min-width: 0;
+}
+
 .sr-branches {
     container-type: inline-size;
     margin-top: 12px;
     padding-top: 6px;
     border-top: 1px solid var(--border-color);
 }
+
 .sr-branch {
     display: grid;
     grid-template-columns: auto 1fr;
@@ -2682,8 +2965,18 @@ body {
     font-size: 12px;
     line-height: 1.35;
 }
-.sr-branch-name { grid-area: name; font-weight: 600; color: var(--text-main); }
-.sr-branch-meta { grid-area: meta; color: var(--text-muted); }
+
+.sr-branch-name {
+    grid-area: name;
+    font-weight: 600;
+    color: var(--text-main);
+}
+
+.sr-branch-meta {
+    grid-area: meta;
+    color: var(--text-muted);
+}
+
 .sr-branch-amt {
     grid-area: amt;
     text-align: right;
@@ -2692,26 +2985,48 @@ body {
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
+
 @container (min-width: 225px) {
     .sr-branch {
         grid-template-columns: 50px 1fr auto;
         grid-template-areas: "name meta amt";
     }
-    .sr-branch-meta { font-size: 11px; white-space: nowrap; }
+
+    .sr-branch-meta {
+        font-size: 11px;
+        white-space: nowrap;
+    }
 }
 
 /* A Sales Report table that has been clicked or tabbed into takes the
    left/right arrow keys; the outline says which one will scroll. */
-.sr-block .table-container:focus { outline: 2px solid var(--accent-blue); outline-offset: -2px; }
+.sr-block .table-container:focus {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: -2px;
+}
 
 /* Per-agent figures are one merged cell down an agent's RES and COM lines;
    centre them there. */
-.sr-table td[rowspan] { vertical-align: middle; }
+.sr-table td[rowspan] {
+    vertical-align: middle;
+}
+
 .sr-table th.sr-col-ep,
-.sr-table td.sr-col-ep { background-color: #F5EEDC; }
-.sr-table tr.sr-subtotal td.sr-col-total { background-color: #CDE9D5; }
-.sr-table tr.sr-subtotal td.sr-col-acc { background-color: #C9DDF5; }
-.sr-table tr.sr-subtotal td.sr-col-ep { background-color: #EBDFC0; }
+.sr-table td.sr-col-ep {
+    background-color: #F5EEDC;
+}
+
+.sr-table tr.sr-subtotal td.sr-col-total {
+    background-color: #CDE9D5;
+}
+
+.sr-table tr.sr-subtotal td.sr-col-acc {
+    background-color: #C9DDF5;
+}
+
+.sr-table tr.sr-subtotal td.sr-col-ep {
+    background-color: #EBDFC0;
+}
 
 /* A section's Internal + Outsource total, under the last table's SUBTOTAL:
    red so it is not read as one more channel subtotal. */
@@ -2719,7 +3034,10 @@ body {
     color: #C62828;
     border-top: 2px solid #C62828;
 }
-.sr-table tr.sr-grandtotal td .sr-muted { color: inherit; }
+
+.sr-table tr.sr-grandtotal td .sr-muted {
+    color: inherit;
+}
 
 .sr-table th.sr-col-jun-val,
 .sr-table td.sr-col-jun-val {
@@ -2727,10 +3045,12 @@ body {
     padding-left: 10px;
     padding-right: 10px;
 }
+
 /* A month cell whose customers are all fully paid. */
 .sr-table td.sr-all-paid {
     background-color: #F7C7AC;
 }
+
 .sr-table th.sr-col-jun-header {
     min-width: 220px;
 }
@@ -2745,15 +3065,38 @@ body {
     line-height: 1.55;
     color: #5C4813;
 }
-.sr-caveat strong { font-weight: 700; }
-/* Scrolls inside a wrapper: overflow on the box itself lets the flex column shrink it. */
-.sr-prop-review-scroll { overflow-x: auto; }
-.sr-prop-review summary { cursor: pointer; }
-.sr-prop-review-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 12px; }
-.sr-prop-review-table th, .sr-prop-review-table td {
-    text-align: left; padding: 5px 8px; border-bottom: 1px solid #EBDDB8; vertical-align: top;
+
+.sr-caveat strong {
+    font-weight: 700;
 }
-.sr-prop-review-table th { font-weight: 700; }
+
+/* Scrolls inside a wrapper: overflow on the box itself lets the flex column shrink it. */
+.sr-prop-review-scroll {
+    overflow-x: auto;
+}
+
+.sr-prop-review summary {
+    cursor: pointer;
+}
+
+.sr-prop-review-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 10px;
+    font-size: 12px;
+}
+
+.sr-prop-review-table th,
+.sr-prop-review-table td {
+    text-align: left;
+    padding: 5px 8px;
+    border-bottom: 1px solid #EBDDB8;
+    vertical-align: top;
+}
+
+.sr-prop-review-table th {
+    font-weight: 700;
+}
 
 /* ── Sales Report: case hover panel ─────────────────────────────────────────
    A browser tooltip cannot draw a table, and the payment detail behind a NOC
@@ -2795,14 +3138,49 @@ body {
 }
 
 .sr-table td[data-ep]:hover,
-.sr-table td[data-pop]:hover { color: var(--primary, #2563eb); }
+.sr-table td[data-pop]:hover {
+    color: var(--primary, #2563eb);
+}
 
-.sr-ep-modal-content { max-width: 720px; }
+.sr-ep-modal-content {
+    max-width: 720px;
+}
 
-.sr-ep-body { display: block; }
+.sr-ep-body {
+    display: block;
+}
 
-.sr-tip-note { font-size: 11px; color: var(--text-muted, #64748b); margin: -2px 0 6px; max-width: 520px; }
-.sr-tip-table { border-collapse: collapse; font-size: 11px; width: 100%; }
+/* Pop-up and hover: Cases, Sales and EP sit centred under their headings. */
+.sr-ep-cse th:not(:first-child),
+.sr-tip-table.sr-ep-cse td.numeric {
+    text-align: center;
+}
+
+/* EP pop-up: the month's EP multiplier box (admin only). */
+.sr-mult-box {
+    width: 52px;
+    margin-left: 6px;
+    padding: 1px 4px;
+    font-size: 11px;
+    border: 1px solid #ea580c;
+    border-radius: 4px;
+    color: #ea580c;
+    font-weight: 700;
+    background: var(--bg-primary, #fff);
+}
+
+.sr-tip-note {
+    font-size: 11px;
+    color: var(--text-muted, #64748b);
+    margin: -2px 0 6px;
+    max-width: 520px;
+}
+
+.sr-tip-table {
+    border-collapse: collapse;
+    font-size: 11px;
+    width: 100%;
+}
 
 .sr-tip-table th {
     text-align: left;
@@ -2820,7 +3198,11 @@ body {
     vertical-align: top;
 }
 
-.sr-tip-table td.numeric { text-align: right; font-variant-numeric: tabular-nums; }
+.sr-tip-table td.numeric {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
 .sr-tip-cust {
     font-weight: 600;
     border-top: 1px solid var(--border-color, #dfe3ec);
@@ -2829,8 +3211,16 @@ body {
     max-width: 300px;
     overflow-wrap: anywhere;
 }
-.sr-tip-none { color: var(--text-muted, #64748b); font-style: italic; }
-.sr-tip-mult { color: #C2410C; font-weight: 700; }
+
+.sr-tip-none {
+    color: var(--text-muted, #64748b);
+    font-style: italic;
+}
+
+.sr-tip-mult {
+    color: #C2410C;
+    font-weight: 700;
+}
 
 /* A referral cell is hand-entered, so it invites a click rather than looking
    like the read-only figures around it. */
@@ -2894,12 +3284,15 @@ body {
 #modalCaseType {
     color: #0f172a;
 }
+
 #modalCaseType.is-placeholder {
     color: #94a3b8;
 }
+
 #modalCaseType option {
     color: #0f172a;
 }
+
 #modalCaseType option[value=""] {
     color: #94a3b8;
 }
@@ -2912,6 +3305,7 @@ body {
 .section-basic-nfp .agent-summary-inline-table td {
     border: 1px solid #e2e8f0;
 }
+
 .section-basic-nfp.report-page .dashboard-table th,
 .section-basic-nfp .agent-summary-inline-table th {
     border-left: 1px solid #e2e8f0;
@@ -2929,6 +3323,7 @@ body {
     border-collapse: collapse;
     border: 1px solid #cbd5e1;
 }
+
 #payoutApprovalSummary th,
 #payoutApprovalSummary td {
     border: 1px solid #cbd5e1;
@@ -2944,10 +3339,12 @@ body {
     border-radius: 8px;
     background: #f8fafc;
 }
+
 #payoutApprovalConfirmText {
     font-size: 14px;
     line-height: 1.5;
 }
+
 #payoutApprovalConfirmInput {
     height: 48px;
     padding: 8px 14px;
@@ -2959,6 +3356,7 @@ body {
     border-radius: 6px;
     box-sizing: border-box;
 }
+
 #payoutApprovalConfirmInput:focus {
     border-color: var(--accent-blue, #2563eb);
     outline: none;
@@ -2968,96 +3366,334 @@ body {
 /* Large, with a little of the page still showing round it; wide enough for
    the seven role columns (1,372px) on a 1600px screen. */
 .modal-content.rt-modal {
-    max-width: none; width: min(1520px, calc(100vw - 80px));
-    height: calc(100vh - 64px); height: calc(100dvh - 64px);
+    max-width: none;
+    width: min(1520px, calc(100vw - 80px));
+    height: calc(100vh - 64px);
+    height: calc(100dvh - 64px);
 }
-.rt-modal .modal-body { flex: 1 1 auto; min-height: 0; }
-.rt-chart { padding: 8px 24px 16px; }
+
+.rt-modal .modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.rt-chart {
+    padding: 8px 24px 16px;
+}
+
 .rt-section-title {
-    font-size: 13px; font-weight: 700; color: var(--text-secondary, #475569);
-    margin: 14px 0 6px; text-transform: uppercase; letter-spacing: .04em;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text-secondary, #475569);
+    margin: 14px 0 6px;
+    text-transform: uppercase;
+    letter-spacing: .04em;
 }
-.rt-tree, .rt-tree ul { list-style: none; margin: 0; padding: 0; }
-.rt-tree ul { margin-left: 22px; padding-left: 14px; border-left: 1px solid var(--border-color, #dfe3ec); }
-.rt-tree li { position: relative; margin: 6px 0; }
-.rt-tree ul > li::before {
-    content: ""; position: absolute; left: -14px; top: 18px; width: 12px;
+
+.rt-tree,
+.rt-tree ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.rt-tree ul {
+    margin-left: 22px;
+    padding-left: 14px;
+    border-left: 1px solid var(--border-color, #dfe3ec);
+}
+
+.rt-tree li {
+    position: relative;
+    margin: 6px 0;
+}
+
+.rt-tree ul>li::before {
+    content: "";
+    position: absolute;
+    left: -14px;
+    top: 18px;
+    width: 12px;
     border-top: 1px solid var(--border-color, #dfe3ec);
 }
+
 .rt-node {
-    display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap;
-    padding: 7px 12px; border-radius: 10px; cursor: pointer;
-    background: var(--bg-card, #fff); border: 1px solid var(--border-color, #dfe3ec);
-    box-shadow: 0 1px 2px rgba(15, 23, 42, .05); max-width: 100%;
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 7px 12px;
+    border-radius: 10px;
+    cursor: pointer;
+    background: var(--bg-card, #fff);
+    border: 1px solid var(--border-color, #dfe3ec);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .05);
+    max-width: 100%;
 }
-.rt-node:hover { border-color: var(--accent-blue, #2563eb); }
-.rt-node.rt-leaf { cursor: default; }
-.rt-node.rt-hit { border-color: #f59e0b; background: #fffbeb; box-shadow: 0 0 0 2px rgba(245, 158, 11, .25); }
-.rt-node.rt-missing { border-style: dashed; color: var(--text-muted, #64748b); }
-.rt-name { font-weight: 600; font-size: 13px; color: var(--text-primary, #0f172a); }
-.rt-meta { font-size: 11.5px; color: var(--text-muted, #64748b); }
+
+.rt-node:hover {
+    border-color: var(--accent-blue, #2563eb);
+}
+
+.rt-node.rt-leaf {
+    cursor: default;
+}
+
+.rt-node.rt-hit {
+    border-color: #f59e0b;
+    background: #fffbeb;
+    box-shadow: 0 0 0 2px rgba(245, 158, 11, .25);
+}
+
+.rt-node.rt-missing {
+    border-style: dashed;
+    color: var(--text-muted, #64748b);
+}
+
+.rt-name {
+    font-weight: 600;
+    font-size: 13px;
+    color: var(--text-primary, #0f172a);
+}
+
+.rt-meta {
+    font-size: 11.5px;
+    color: var(--text-muted, #64748b);
+}
+
 .rt-badge {
-    font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
-    background: #eff6ff; color: #1d4ed8;
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: #eff6ff;
+    color: #1d4ed8;
 }
-.rt-badge.rt-out { background: #f0fdf4; color: #15803d; }
+
+.rt-badge.rt-out {
+    background: #f0fdf4;
+    color: #15803d;
+}
+
 .rt-count {
-    font-size: 11px; font-weight: 700; min-width: 20px; text-align: center;
-    padding: 1px 6px; border-radius: 999px; background: #f1f5f9; color: #334155;
+    font-size: 11px;
+    font-weight: 700;
+    min-width: 20px;
+    text-align: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: #f1f5f9;
+    color: #334155;
 }
-.rt-caret { font-size: 10px; color: var(--text-muted, #64748b); width: 10px; }
-.rt-tree li.rt-closed > ul { display: none; }
-.rt-unset { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.rt-caret {
+    font-size: 10px;
+    color: var(--text-muted, #64748b);
+    width: 10px;
+}
+
+.rt-tree li.rt-closed>ul {
+    display: none;
+}
+
+.rt-unset {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
 .rt-chip {
-    font-size: 12px; padding: 3px 10px; border-radius: 999px;
-    border: 1px dashed var(--border-color, #cbd5e1); color: var(--text-secondary, #475569);
+    font-size: 12px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px dashed var(--border-color, #cbd5e1);
+    color: var(--text-secondary, #475569);
 }
-.rt-chip.rt-hit { border-color: #f59e0b; background: #fffbeb; }
+
+.rt-chip.rt-hit {
+    border-color: #f59e0b;
+    background: #fffbeb;
+}
 
 /* Reporting Lines "By level": one band per role, people placed on their
    role's band, lines drawn from leader to team in an SVG underneath. */
-.rtl-wrap { overflow-x: auto; overflow-y: hidden; border: 1px solid var(--border-color, #dfe3ec); border-radius: 10px; margin: 4px 0 12px; }
-.rtl-canvas { position: relative; }
-.rtl-band { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--border-color, #e2e8f0); }
-.rtl-band:nth-child(even) { background: rgba(148, 163, 184, .06); }
+.rtl-wrap {
+    overflow-x: auto;
+    overflow-y: hidden;
+    border: 1px solid var(--border-color, #dfe3ec);
+    border-radius: 10px;
+    margin: 4px 0 12px;
+}
+
+.rtl-canvas {
+    position: relative;
+}
+
+.rtl-band {
+    position: absolute;
+    left: 0;
+    right: 0;
+    border-top: 1px dashed var(--border-color, #e2e8f0);
+}
+
+.rtl-band:nth-child(even) {
+    background: rgba(148, 163, 184, .06);
+}
+
 .rtl-band-label {
-    position: sticky; left: 0; display: inline-block; padding: 6px 10px; z-index: 2;
-    font-size: 11px; font-weight: 700; color: var(--text-secondary, #475569);
-    background: var(--bg-card, #fff); border-right: 1px solid var(--border-color, #e2e8f0);
-    border-bottom: 1px solid var(--border-color, #e2e8f0); border-bottom-right-radius: 8px;
+    position: sticky;
+    left: 0;
+    display: inline-block;
+    padding: 6px 10px;
+    z-index: 2;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-secondary, #475569);
+    background: var(--bg-card, #fff);
+    border-right: 1px solid var(--border-color, #e2e8f0);
+    border-bottom: 1px solid var(--border-color, #e2e8f0);
+    border-bottom-right-radius: 8px;
 }
-.rtl-lines { position: absolute; left: 0; top: 0; pointer-events: none; }
-.rtl-lines path { fill: none; stroke: #94a3b8; stroke-width: 1.4; }
+
+.rtl-lines {
+    position: absolute;
+    left: 0;
+    top: 0;
+    pointer-events: none;
+}
+
+.rtl-lines path {
+    fill: none;
+    stroke: #94a3b8;
+    stroke-width: 1.4;
+}
+
 .rtl-node {
-    position: absolute; box-sizing: border-box; padding: 6px 8px; border-radius: 10px;
-    background: var(--bg-card, #fff); border: 1px solid var(--border-color, #dfe3ec);
-    box-shadow: 0 1px 3px rgba(15, 23, 42, .08); cursor: pointer; overflow: hidden; z-index: 1;
+    position: absolute;
+    box-sizing: border-box;
+    padding: 6px 8px;
+    border-radius: 10px;
+    background: var(--bg-card, #fff);
+    border: 1px solid var(--border-color, #dfe3ec);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, .08);
+    cursor: pointer;
+    overflow: hidden;
+    z-index: 1;
 }
-.rtl-node:hover { border-color: var(--accent-blue, #2563eb); }
-.rtl-node.rt-leaf { cursor: default; }
-.rtl-node.rt-hit { border-color: #f59e0b; background: #fffbeb; box-shadow: 0 0 0 2px rgba(245, 158, 11, .3); }
-.rtl-node.rt-missing { border-style: dashed; color: var(--text-muted, #64748b); }
-.rtl-node .rt-name { display: block; font-size: 12px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rtl-node .rt-meta { display: block; font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rtl-node .rt-count { position: absolute; top: 5px; right: 6px; font-size: 10px; padding: 0 5px; }
-.rtl-node.rtl-folded { border-bottom: 3px solid var(--accent-blue, #2563eb); }
+
+.rtl-node:hover {
+    border-color: var(--accent-blue, #2563eb);
+}
+
+.rtl-node.rt-leaf {
+    cursor: default;
+}
+
+.rtl-node.rt-hit {
+    border-color: #f59e0b;
+    background: #fffbeb;
+    box-shadow: 0 0 0 2px rgba(245, 158, 11, .3);
+}
+
+.rtl-node.rt-missing {
+    border-style: dashed;
+    color: var(--text-muted, #64748b);
+}
+
+.rtl-node .rt-name {
+    display: block;
+    font-size: 12px;
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.rtl-node .rt-meta {
+    display: block;
+    font-size: 10.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.rtl-node .rt-count {
+    position: absolute;
+    top: 5px;
+    right: 6px;
+    font-size: 10px;
+    padding: 0 5px;
+}
+
+.rtl-node.rtl-folded {
+    border-bottom: 3px solid var(--accent-blue, #2563eb);
+}
+
 /* Sideways layout: each role band is a column with its name on top. */
-.rtl-band.rtl-col { top: 0; bottom: 0; right: auto; border-top: none; border-left: 1px dashed var(--border-color, #e2e8f0); }
-.rtl-band.rtl-col:first-child { border-left: none; }
+.rtl-band.rtl-col {
+    top: 0;
+    bottom: 0;
+    right: auto;
+    border-top: none;
+    border-left: 1px dashed var(--border-color, #e2e8f0);
+}
+
+.rtl-band.rtl-col:first-child {
+    border-left: none;
+}
+
 .rtl-col .rtl-band-label {
-    position: relative; left: auto; display: block; text-align: center;
-    border-right: none; border-radius: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    position: relative;
+    left: auto;
+    display: block;
+    text-align: center;
+    border-right: none;
+    border-radius: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
+
 /* By level: someone with no leader and no team, placed in their role's column. */
-.rtl-node.rtl-loose { border-style: dashed; background: var(--bg-secondary, #f8fafc); box-shadow: none; }
-.rtl-divider { position: absolute; left: 0; border-top: 2px dashed #cbd5e1; z-index: 1; }
-.rtl-divider span {
-    position: absolute; left: 8px; top: -11px; padding: 1px 8px; border-radius: 999px;
-    font-size: 11px; font-weight: 700; color: #64748b; background: var(--bg-card, #fff); border: 1px solid #e2e8f0;
+.rtl-node.rtl-loose {
+    border-style: dashed;
+    background: var(--bg-secondary, #f8fafc);
+    box-shadow: none;
 }
+
+.rtl-divider {
+    position: absolute;
+    left: 0;
+    border-top: 2px dashed #cbd5e1;
+    z-index: 1;
+}
+
+.rtl-divider span {
+    position: absolute;
+    left: 8px;
+    top: -11px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #64748b;
+    background: var(--bg-card, #fff);
+    border: 1px solid #e2e8f0;
+}
+
 /* Sales Report hover: which price a case counts at, under its amount. */
-.sr-tip-basis { font-size: 10px; font-weight: 600; color: var(--text-muted, #64748b); margin-left: 4px; }
-.sr-tip-total td { border-top: 1px solid var(--border-color, #dfe3ec); font-weight: 700; padding-top: 4px; }
+.sr-tip-basis {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--text-muted, #64748b);
+    margin-left: 4px;
+}
+
+.sr-tip-total td {
+    border-top: 1px solid var(--border-color, #dfe3ec);
+    font-weight: 700;
+    padding-top: 4px;
+}
 
 /* Sales Report sidebar: the report's rules in short, folded by default. */
 .sr-rules summary.group-label {
@@ -3065,15 +3701,48 @@ body {
     margin-bottom: 0;
     list-style: none;
 }
-.sr-rules summary.group-label::-webkit-details-marker { display: none; }
-.sr-rules summary.group-label::after { content: " \25B8"; }
-.sr-rules[open] summary.group-label::after { content: " \25BE"; }
-.sr-rules dl { margin: 12px 0 0; font-size: 12px; line-height: 1.5; color: #cbd5e1; }
-.sr-rules dt { font-weight: 600; color: #f8fafc; margin-top: 10px; }
-.sr-rules dt:first-child { margin-top: 0; }
-.sr-rules dd { margin: 2px 0 0; }
-.sr-rules dd ul { margin: 0; padding-left: 14px; }
-.sr-rules dd li { margin: 1px 0; }
+
+.sr-rules summary.group-label::-webkit-details-marker {
+    display: none;
+}
+
+.sr-rules summary.group-label::after {
+    content: " \25B8";
+}
+
+.sr-rules[open] summary.group-label::after {
+    content: " \25BE";
+}
+
+.sr-rules dl {
+    margin: 12px 0 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: #cbd5e1;
+}
+
+.sr-rules dt {
+    font-weight: 600;
+    color: #f8fafc;
+    margin-top: 10px;
+}
+
+.sr-rules dt:first-child {
+    margin-top: 0;
+}
+
+.sr-rules dd {
+    margin: 2px 0 0;
+}
+
+.sr-rules dd ul {
+    margin: 0;
+    padding-left: 14px;
+}
+
+.sr-rules dd li {
+    margin: 1px 0;
+}
 
 /* ANP page: rules note beside the Total Commission card (2026-11-18) */
 .rate-cards-group .rate-card.anp-note-card {
@@ -3085,26 +3754,48 @@ body {
     color: var(--text-main);
     border-left: 4px solid var(--accent-blue);
 }
+
 .anp-note-title {
     font-size: 12.5px;
     font-weight: 600;
     color: var(--text-muted);
     margin-bottom: 4px;
 }
-.anp-note-list { margin: 0; padding-left: 16px; }
-.anp-note-list > li { margin: 1px 0; }
-.anp-note-tiers { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); column-gap: 12px; }
+
+.anp-note-list {
+    margin: 0;
+    padding-left: 16px;
+}
+
+.anp-note-list>li {
+    margin: 1px 0;
+}
+
+.anp-note-tiers {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+    column-gap: 12px;
+}
+
 @media (max-width: 720px) {
-    .rate-cards-group .rate-card.anp-note-card { grid-column: auto; }
+    .rate-cards-group .rate-card.anp-note-card {
+        grid-column: auto;
+    }
 }
 
 /* While a month/agent type loads, the emptied table area keeps its height so
    "Preparing commission data" sits in a visible panel (2026-11-18). */
-.table-container.is-preparing { min-height: 260px; }
+.table-container.is-preparing {
+    min-height: 260px;
+}
 
 /* Special Case popup: the customer's rows copied from Summary Agent by
    Customer fit the popup's width -- cells wrap instead of scrolling sideways. */
-#payoutApprovalSummary table[data-popup-copy] { table-layout: auto; font-size: 11px; }
+#payoutApprovalSummary table[data-popup-copy] {
+    table-layout: auto;
+    font-size: 11px;
+}
+
 #payoutApprovalSummary table[data-popup-copy] th,
 #payoutApprovalSummary table[data-popup-copy] td {
     white-space: normal !important;

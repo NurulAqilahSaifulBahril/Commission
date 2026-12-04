@@ -257,6 +257,11 @@
             ? data.show_esa : lastMonth(data) > splitMonth(data);
     }
 
+    /** DOUBLE TICKET column right after ESA (user, 4 Dec 2026). */
+    function showDt(data) {
+        return showEsa(data) && !!data.show_esa_double;
+    }
+
     /** One early-bird column at a time: October's until the end of October,
      *  November's from 1 November. A payload from before the flag existed
      *  carries neither field and reads as October. */
@@ -346,6 +351,7 @@
                 ${earlyTh}
                 ${showEga(data) ? `<th rowspan="2" title="Balance to qualify for the EGA Hanoi trip. EGA closes at the end of June, so this is measured on EP as at 30 June and cannot be reached on later sales.">EGA - HANOI<br>Balance to Qualify<br>(${egaBar} EP Point Till 30Jun)</th>` : ""}
                 ${showEsa(data) ? `<th rowspan="2" title="Balance to qualify for the ESA Chongqing trip. ESA runs to the end of December, so this is measured on the running EP.">ESA - CHONGQING<br>Balance to Qualify<br>(${esaBar} EP Point Till 31Dec)</th>` : ""}
+                ${showDt(data) ? `<th rowspan="2" title="ESA qualifiers only: EP from Oct to Dec, without the Oct x1.5 / Nov x2 multipliers, must reach ${fmtThreshold(data.esa_double_bar)}.">DOUBLE TICKET<br>Balance to Qualify<br>(${fmtThreshold(data.esa_double_bar)} EP Point Oct–Dec)</th>` : ""}
             </tr>
             <tr>
                 ${subCols.join("")}
@@ -462,6 +468,78 @@
     }
 
     /** "x1.5", or "" for a month with no multiplier. */
+    /** EP multiplier boxes in the EP pop-up (admin only): each month from
+     *  October holds one, read from and saved to the Data page's EP
+     *  Multipliers table as a whole-month window (1st to last day). */
+    const EP_BOX_FROM_MONTH = 10;
+    let isAdmin = false;
+    let epWindows = [];
+
+    async function loadEpWindows() {
+        try {
+            const res = await fetch(`/api/ep-multipliers?_t=${Date.now()}`, { cache: "no-store" });
+            if (res.ok) epWindows = await res.json();
+        } catch (err) {
+            console.error("EP multipliers load failed:", err);
+        }
+    }
+
+    function monthBounds(year, month) {
+        const last = new Date(year, month, 0).getDate();
+        const mm = String(month).padStart(2, "0");
+        return [`${year}-${mm}-01`, `${year}-${mm}-${String(last).padStart(2, "0")}`];
+    }
+
+    function monthWindowMultiplier(year, month) {
+        const [from, to] = monthBounds(year, month);
+        const w = epWindows.find(r => String(r.date_from).slice(0, 10) === from
+            && String(r.date_to).slice(0, 10) === to);
+        return w ? String(Number(w.multiplier)) : "";
+    }
+
+    /** Saves one month's box: replaces that month's whole-month window (or
+     *  removes it when the box is empty or 1), keeps every other row, then
+     *  reloads the report and reopens this pop-up on the new figures. */
+    async function saveMonthMultiplier(input) {
+        // Enter saves, and the blur that follows fires "change" too.
+        if (input.disabled || !input.isConnected) return;
+        const year = Number(input.dataset.year);
+        const month = Number(input.dataset.month);
+        const raw = input.value.trim();
+        const val = raw === "" ? null : Number(raw);
+        if (val !== null && !(val > 0)) {
+            alert("Multiplier must be a positive number, or empty for none.");
+            return;
+        }
+        if (raw === monthWindowMultiplier(year, month)) return;
+        const [from, to] = monthBounds(year, month);
+        const entries = epWindows
+            .filter(r => !(String(r.date_from).slice(0, 10) === from && String(r.date_to).slice(0, 10) === to))
+            .map(r => ({ date_from: String(r.date_from).slice(0, 10), date_to: String(r.date_to).slice(0, 10),
+                         multiplier: String(r.multiplier), note: r.note || "" }));
+        if (val !== null && val !== 1) {
+            entries.push({ date_from: from, date_to: to, multiplier: String(val),
+                           note: `${MONTH_NAMES[month - 1]} ${year}` });
+        }
+        input.disabled = true;
+        try {
+            const res = await fetch("/api/ep-multipliers", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ entries }),
+            });
+            const body = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(body.error || "Save failed");
+            await loadEpWindows();
+            const agentName = input.closest("#srEpBody") && openEpAgent;
+            await loadReport();
+            if (agentName) reopenEpPopup(agentName);
+        } catch (err) {
+            alert(`Could not save the ${MONTH_NAMES[month - 1]} multiplier: ${err.message}`);
+            input.disabled = false;
+        }
+    }
+
     function monthMultiplier(lines, month) {
         const xs = [...new Set(lines.filter(l => l.m === month && l.x).map(l => l.x))];
         return xs.length ? xs.map(x => `x${x}`).join("/") : "";
@@ -470,7 +548,7 @@
     /** The EP point hover: EP month by month, the cases not earning a point
      *  per RM and why, then the May multiplier on top. A late payment upload
      *  earns its EP as usual: that rule is ANP and Monthly Contest only. */
-    function epTable(agent) {
+    function epTable(agent, editable) {
         const lines = agent.ep_lines || [];
         // First table: only the cases earning a point per RM, by month. The
         // rest are in the Commercial table below.
@@ -481,10 +559,24 @@
             m.n += 1; m.s += l.s; m.e += l.e;
             byMonth.set(l.m, m);
         });
+        // The pop-up, for an admin, carries a multiplier box on every month
+        // from October (user, 4 Dec 2026), so a month with no cases yet
+        // (December) is listed too and can be set before it fills.
+        const year = Number(state.data && state.data.year) || new Date().getFullYear();
+        if (editable) {
+            for (let k = EP_BOX_FROM_MONTH; k <= lastMonth(state.data); k++) {
+                if (!byMonth.has(k)) byMonth.set(k, { n: 0, s: 0, e: 0 });
+            }
+        }
         const monthRows = [...byMonth.keys()].sort((a, b) => a - b).map(k => {
             const m = byMonth.get(k);
             const x = monthMultiplier(perRM, k);
-            return `<tr><td>${MONTH_ABBR[k - 1]}${x ? ` <strong class="sr-tip-mult">${x}</strong>` : ""}</td><td class="numeric">${m.n}</td>`
+            const box = editable && k >= EP_BOX_FROM_MONTH
+                ? ` <input type="number" class="sr-mult-box" min="0" step="0.1" placeholder="x"`
+                    + ` data-year="${year}" data-month="${k}" value="${escapeHtml(monthWindowMultiplier(year, k))}"`
+                    + ` title="EP multiplier for every case first paid in ${MONTH_NAMES[k - 1]} ${year}, all agents. Empty = none. Enter to save.">`
+                : (x ? ` <strong class="sr-tip-mult">${x}</strong>` : "");
+            return `<tr><td>${MONTH_ABBR[k - 1]}${box}</td><td class="numeric">${m.n}</td>`
                 + `<td class="numeric">${fmtRM(m.s)}</td><td class="numeric">${fmtRM(m.e)}</td></tr>`;
         }).join("");
         // Cases not earning a point per RM: commercial jobs, and any other
@@ -505,7 +597,7 @@
                 + `<td class="numeric">${fmtRM(list.reduce((t, l) => t + l.e, 0))}</td></tr></tfoot>`;
             return `<div class="sr-tip-head" style="margin-top:10px">${title}</div>
             <table class="sr-tip-table">
-                <thead><tr><th>Month</th><th>Customer</th><th>Line</th><th>Sales</th><th>Rule</th><th>EP</th></tr></thead>
+                <thead><tr><th>Month</th><th>Customer</th><th>Line</th><th>ANS</th><th>Rule</th><th>EP</th></tr></thead>
                 <tbody>${rows}</tbody>${total}
             </table>`;
         };
@@ -526,9 +618,9 @@
         }).join("");
         return `<div class="sr-tip-head">${escapeHtml(agent.agent)} — EP point ${fmtRM(agent.ep)}</div>
             <div class="sr-tip-head" style="margin-top:6px">1 point per RM</div>
-            <div class="sr-tip-note">Sales are the invoice total less EPP.</div>
-            <table class="sr-tip-table">
-                <thead><tr><th>Month</th><th>Cases</th><th>Sales</th><th>EP</th></tr></thead>
+            <div class="sr-tip-note">EP is earned on ANS: 100% paid = Commission Price (no EPP); below 100% = invoice total.</div>
+            <table class="sr-tip-table sr-ep-cse">
+                <thead><tr><th>Month</th><th>Cases</th><th>ANS</th><th>EP</th></tr></thead>
                 <tbody>${monthRows}</tbody>
                 <tfoot><tr class="sr-tip-total"><td>Total</td>
                     <td class="numeric">${perRM.length}</td>
@@ -536,8 +628,8 @@
                     <td class="numeric">${fmtRM(perRM.reduce((t, l) => t + l.e, 0))}</td></tr></tfoot>
             </table>
             ${group("Commercial", commercial)}
-            <table class="sr-tip-table" style="margin-top:10px">
-                <thead><tr><th></th><th>Cases</th><th>Sales</th><th>EP</th></tr></thead>
+            <table class="sr-tip-table sr-ep-cse" style="margin-top:10px">
+                <thead><tr><th></th><th>Cases</th><th>ANS</th><th>EP</th></tr></thead>
                 <tbody>
                     <tr class="sr-tip-total"><td>Grand total</td>
                         <td class="numeric">${lines.length}</td>
@@ -547,6 +639,50 @@
                     ${bonusRow}
                     <tr class="sr-tip-total"><td colspan="3">EP point</td><td class="numeric">${fmtRM(agent.ep)}</td></tr>
                 </tbody>
+            </table>`;
+    }
+
+    /** Registers an ESA qualifier's DOUBLE TICKET cell for its calculation
+     *  hover (user, 4 Dec 2026). Non-qualifiers keep the plain title. */
+    function dtAttrs(agent, data) {
+        if (!agent || !agent.esa_qualified) return "";
+        const span = data.esa_double_months || [10, 12];
+        caseLists.push({ dt: agent, from: span[0], to: span[1] });
+        return ` data-cases="${caseLists.length - 1}"`;
+    }
+
+    /** The DOUBLE TICKET hover: each month's EP with its multiplier taken
+     *  back out, added up against the bar. */
+    function dtTable(entry) {
+        const agent = entry.dt;
+        const lines = (agent.ep_lines || []).filter(l => l.m >= entry.from && l.m <= entry.to);
+        const rows = [];
+        const sum = { n: 0, s: 0, p: 0 };
+        for (let m = entry.from; m <= entry.to; m++) {
+            const ls = lines.filter(l => l.m === m);
+            const s = ls.reduce((t, l) => t + (Number(l.s) || 0), 0);
+            const p = ls.reduce((t, l) => t + (Number(l.e) || 0) / (Number(l.x) || 1), 0);
+            sum.n += ls.length; sum.s += s; sum.p += p;
+            // EP and Multiplier columns dropped (user, 4 Dec 2026).
+            rows.push(`<tr><td>${MONTH_ABBR[m - 1]}</td><td class="numeric">${ls.length}</td>`
+                + `<td class="numeric">${fmtRM(s)}</td><td class="numeric">${fmtRM(p)}</td></tr>`);
+        }
+        const bar = Number(agent.esa_dt_bar) || 0;
+        const result = agent.esa_double
+            ? `<tr class="sr-tip-total"><td colspan="3">Reached: ${escapeHtml(agent.esa_dt_status || "Double Ticket")}</td><td class="numeric">✓</td></tr>`
+            : `<tr class="sr-tip-total"><td colspan="3">Balance to Qualify (${fmtRM(bar)} − ${fmtRM(sum.p)})</td>`
+                + `<td class="numeric">${fmtRM(Math.max(0, bar - sum.p))}</td></tr>`;
+        return `<div class="sr-tip-head">${escapeHtml(agent.agent)} — Double Ticket</div>
+            <div class="sr-tip-note">${escapeHtml(agent.esa_status || "ESA Qualifier")}: EP from
+                ${MONTH_ABBR[entry.from - 1]} to ${MONTH_ABBR[entry.to - 1]}, with the month's multiplier taken out, must reach ${fmtRM(bar)}.</div>
+            <table class="sr-tip-table sr-ep-cse">
+                <thead><tr><th>Month</th><th>Cases</th><th>ANS</th><th>EP</th></tr></thead>
+                <tbody>${rows.join("")}</tbody>
+                <tfoot>
+                    <tr class="sr-tip-total"><td>Total</td><td class="numeric">${sum.n}</td>
+                        <td class="numeric">${fmtRM(sum.s)}</td><td class="numeric">${fmtRM(sum.p)}</td></tr>
+                    ${result}
+                </tfoot>
             </table>`;
     }
 
@@ -631,6 +767,7 @@
         if (!entry) return;
         const tip = document.getElementById("srCaseTip");
         tip.innerHTML = entry.ep ? epTable(entry.ep)
+            : entry.dt ? dtTable(entry)
             : entry.collected ? collectedTable(entry.collected, false) : caseTable(entry);
         tip.hidden = false;
         // Measured against documentElement rather than window.innerWidth: the
@@ -659,12 +796,28 @@
     function showEpPopup(cell) {
         const entry = caseLists[Number(cell.dataset.ep ?? cell.dataset.pop)];
         if (!entry || !(entry.ep || entry.collected)) return;
+        openEpEntry(entry);
+    }
+
+    let openEpAgent = null;
+
+    function openEpEntry(entry) {
         hideCaseTip();
+        openEpAgent = entry.ep ? entry.ep.agent : null;
         document.getElementById("srEpTitle").textContent = entry.ep
             ? "How the EP point is worked out" : "Collected payment by case";
         document.getElementById("srEpBody").innerHTML = entry.ep
-            ? epTable(entry.ep) : collectedTable(entry.collected, true);
+            ? epTable(entry.ep, isAdmin) + (isAdmin
+                ? `<div class="sr-tip-note" style="margin-top:8px">Multiplier boxes apply to every agent's cases first paid in that month. Type a number and press Enter; leave empty for none.</div>` : "")
+            : collectedTable(entry.collected, true);
         document.getElementById("srEpModal").style.display = "flex";
+    }
+
+    /** After a multiplier save, the report is rebuilt: open the same agent's
+     *  EP pop-up again on the new figures. */
+    function reopenEpPopup(agentName) {
+        const entry = caseLists.find(e => e.ep && e.ep.agent === agentName);
+        if (entry) openEpEntry(entry);
     }
 
     function hideEpPopup() {
@@ -830,6 +983,17 @@
                         cells.push(`<td class="numeric sr-short"${span} title="${escapeHtml(esaTitle)}">${fmtRM(agent.esa_balance)}</td>`);
                     }
                 }
+                if (showDt(data)) {
+                    // ESA qualifiers get the calculation hover (dtTable).
+                    const dtHover = dtAttrs(agent, data);
+                    if (agent.esa_double) {
+                        cells.push(`<td class="sr-qualified"${span}${dtHover}>${escapeHtml(agent.esa_dt_status || "Double Ticket")}</td>`);
+                    } else if (agent.esa_qualified) {
+                        cells.push(`<td class="numeric sr-short"${span}${dtHover}>${fmtRM(agent.esa_dt_balance)}</td>`);
+                    } else {
+                        cells.push(`<td class="sr-muted"${span} style="text-align:center" title="Not an ESA qualifier, so not eligible for the Double Ticket">-</td>`);
+                    }
+                }
             }
             return `<tr>${cells.join("")}</tr>`;
         }).join("");
@@ -872,6 +1036,7 @@
         cells.push(`<td class="sr-col-ep"></td>`, `<td></td>`);
         if (showEga(data)) cells.push("<td></td>");
         if (showEsa(data)) cells.push("<td></td>");
+        if (showDt(data)) cells.push("<td></td>");
         return `<tr class="sr-subtotal${extraClass ? " " + extraClass : ""}">${cells.join("")}</tr>`;
     }
 
@@ -1269,12 +1434,13 @@
             "MULTIPLIER RATE", "CAMPAIGN BONUS", "SALES EP",
             "UP TO DATE EP POINT", "EP AT 30 JUN",
             "EGA THRESHOLD", "EGA BALANCE", "EGA STATUS",
-            "ESA THRESHOLD", "ESA BALANCE", "ESA STATUS");
+            "ESA THRESHOLD", "ESA BALANCE", "ESA STATUS",
+            "DOUBLE TICKET OCT-DEC EP", "DOUBLE TICKET BALANCE", "DOUBLE TICKET STATUS");
 
         // The screen column each CSV column comes from (-1: none), so a column
         // hidden on the page is left out of the file too. The CSV carries more
         // than the page (thresholds, statuses), each following its column.
-        const monthCols = head.length - 5 - 18;
+        const monthCols = head.length - 5 - 21;
         const collected = 3 + monthCols;
         let next = collected + 5;
         const camp = showCampaign(data) ? [next, next + 1] : [-1, -1];
@@ -1283,10 +1449,11 @@
         next += 2;                                  // EP, then the early bird
         const ega = showEga(data) ? next++ : -1;
         const esa = showEsa(data) ? next++ : -1;
+        const dt = showDt(data) ? next++ : -1;
         const src = [-1, -1, 0, 1, 2];
         for (let i = 0; i < monthCols; i++) src.push(3 + i);
         src.push(collected, collected + 1, collected + 2, collected + 3, collected + 4,
-            camp[0], camp[1], camp[1], camp[1], ep, ep, ega, ega, ega, ega, esa, esa, esa);
+            camp[0], camp[1], camp[1], camp[1], ep, ep, ega, ega, ega, ega, esa, esa, esa, dt, dt, dt);
         const hiddenIdx = new Set(hiddenColumnIndexes().idx);
         const keep = src.map(s => s < 0 || !hiddenIdx.has(s));
 
@@ -1318,7 +1485,10 @@
                         : (a.qualified ? (a.status || "Qualifier") : "")) : "",
                     ti === 0 ? (a.esa_threshold || 0).toFixed(2) : "",
                     ti === 0 && !a.esa_qualified ? (a.esa_balance || 0).toFixed(2) : "",
-                    ti === 0 && a.esa_qualified ? (a.esa_status || "Qualifier") : "");
+                    ti === 0 && a.esa_qualified ? (a.esa_status || "Qualifier") : "",
+                    ti === 0 && a.esa_qualified ? (a.esa_dt_ep || 0).toFixed(2) : "",
+                    ti === 0 && a.esa_qualified && !a.esa_double ? (a.esa_dt_balance || 0).toFixed(2) : "",
+                    ti === 0 && a.esa_double ? (a.esa_dt_status || "Double Ticket") : "");
                 lines.push(row);
             });
         });
@@ -1665,6 +1835,8 @@
             if (whoami) whoami.textContent = `${me.username} (${me.role})`;
             const adminLink = document.getElementById("adminLink");
             if (adminLink && me.role === "admin") adminLink.style.display = "flex";
+            isAdmin = me.role === "admin";
+            if (isAdmin) loadEpWindows();
         } catch (err) {
             console.error("Failed to load account info:", err);
         }
@@ -1688,6 +1860,16 @@
         const epModal = document.getElementById("srEpModal");
         document.getElementById("srEpClose").addEventListener("click", hideEpPopup);
         epModal.addEventListener("click", (e) => { if (e.target === epModal) hideEpPopup(); });
+        const epBody = document.getElementById("srEpBody");
+        epBody.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" && e.target.matches(".sr-mult-box")) {
+                e.preventDefault();
+                saveMonthMultiplier(e.target);
+            }
+        });
+        epBody.addEventListener("change", (e) => {
+            if (e.target.matches(".sr-mult-box")) saveMonthMultiplier(e.target);
+        });
         document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideEpPopup(); });
         // A panel anchored to a cell that has moved is worse than no panel.
         window.addEventListener("scroll", hideCaseTip, true);
