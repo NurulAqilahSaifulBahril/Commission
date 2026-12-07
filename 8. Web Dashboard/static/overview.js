@@ -493,7 +493,7 @@
         if (!btn || btn.disabled) return;
         const label = btn.innerHTML;
         btn.disabled = true;
-        btn.innerHTML = '<span class="icon">⏳</span> Building PDF…';
+        btn.innerHTML = '<span class="icon">⏳</span><span class="btn-label"> Building PDF…</span>';
         try {
             const url = `${PUBLIC_VIEW ? "/api/public/overview/pdf" : "/api/overview/pdf"}`
                 + `?year=${encodeURIComponent(state.year)}`
@@ -544,7 +544,7 @@
                 }
             }
             await copyText(body.url);
-            flashButton(btn, "✅ Link copied");
+            flashButton(btn, '✅<span class="btn-label"> Link copied</span>');
         } catch (err) {
             console.error("Share failed:", err);
             alert(err.message);
