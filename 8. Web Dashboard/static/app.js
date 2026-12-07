@@ -4231,6 +4231,9 @@ modalPackageType.value = defaults.pkg || "-";
     /** Wires the role hover onto an agent-name cell. No-op when the agent has
      *  nothing to show, so ordinary cells keep their plain cursor. */
     function attachAgentRoleHover(td, agentName, invoiceCellText, customers) {
+        // No role hover on agent names in the Monthly Contest (user, 7 Dec 2026).
+        // The empty title also keeps the row's "Click to show…" tip off the name.
+        if (state.activeSection === "monthly_contest") { td.title = ""; return; }
         const info = pricedRoleTooltip(agentName, customers) || agentRoleTooltip(agentName, invoiceCellText);
         if (!info) return;
         td.classList.add("agent-role-hover");

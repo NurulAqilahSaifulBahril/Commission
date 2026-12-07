@@ -18,7 +18,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/styles.css?v=20261207-small-panel2">
+    <link rel="stylesheet" href="/static/styles.css?v=20261207-copyright-center">
 </head>
 <body class="report-page">
     <div class="app-container">
@@ -88,10 +88,12 @@
             <div class="sidebar-group" id="accountGroup">
                 <label class="group-label">Account</label>
                 <div class="status-text" id="accountWhoami" style="margin-bottom: 8px;"></div>
-                <button id="logoutBtn" class="btn btn-secondary" style="width: 100%;">Logout</button>
-                <a href="/admin" id="adminLink" class="btn btn-warning" style="display:none; text-decoration:none; width: 100%; margin-top: 8px; justify-content: center;">
-                    <span class="icon">⚙️</span> Admin
-                </a>
+                <div class="account-actions">
+                    <button id="logoutBtn" class="btn btn-secondary">Logout</button>
+                    <a href="/admin" id="adminLink" class="btn btn-warning" style="display:none; text-decoration:none; justify-content: center;">
+                        <span class="icon">⚙️</span> Admin
+                    </a>
+                </div>
             </div>
 
             <div class="sidebar-group update-group" id="updateGroup" style="display:none;">
@@ -114,6 +116,7 @@
                 <span class="status-text">Connected to PG Proxy</span>
                 <span class="app-version" id="appVersion" title="Installed version"></span>
             </div>
+            <div class="sidebar-copyright">&copy; IT Eternalgy 2026</div>
         </aside>
 
         <!-- Main Dashboard View -->
@@ -696,7 +699,7 @@
         </div>
     </div>
 
-    <script src="/static/app.js?v=20261207-line-icons"></script>
+    <script src="/static/app.js?v=20261207-contest-nohover2"></script>
     <script src="/static/updater.js?v=20260923-adminonly"></script>
     <script src="/static/sidebar_toggle.js?v=20261014-2"></script>
     <script src="/static/view_mode.js?v=20261021-title-align"></script>

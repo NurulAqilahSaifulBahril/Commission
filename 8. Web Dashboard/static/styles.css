@@ -116,6 +116,19 @@ body {
         0 0 16px rgba(255, 255, 255, 0.25);
 }
 
+/* "© IT Eternalgy 2026" below "Connected to PG Proxy" at the foot of the
+   left panel (user, 7 Dec 2026). */
+.sidebar-copyright {
+    display: block;
+    font-family: 'Inter', sans-serif;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.3px;
+    color: #94a3b8;
+    margin-top: 36px;   /* a few lines' gap below the PG Proxy line (user) */
+    text-align: center;
+}
+
 .sidebar-group {
     margin-bottom: 28px;
 }
@@ -5533,11 +5546,74 @@ body.phone-mode .anp-note-card .anp-note-tiers {
 }
 
 /* Sales Report: a clicked agent's RES and COM lines are highlighted together
-   (user, 7 Dec 2026). */
-.sr-table tr.sr-row-picked > td {
-    background: #fff4c2 !important;
+   (user, 7 Dec 2026), in the table's own row colour (the light teal of the
+   line under the mouse), so the line pointed at and its partner match. The
+   extra tbody / :hover selectors outrank .dashboard-table's hover rule. */
+.dashboard-table.sr-table tbody tr.sr-row-picked > td,
+.dashboard-table.sr-table tbody tr.sr-row-picked:hover > td {
+    background: #E6FFFA !important;
 }
 .sr-table tr.sr-row-picked > td.sr-name,
 .sr-table tr.sr-row-picked > td.sr-no {
     font-weight: 700;
+}
+
+/* Sales Report on phones (user, 2026-12-07): a smaller "Search Agent or
+   Customer" panel and a smaller "NOC: number of cases ..." note. The
+   right-click hint is dropped there, since phones have no right-click. */
+@media (max-width: 600px) {
+    .sr-main #srFilterPanel {
+        padding: 10px 12px;
+        gap: 8px;
+    }
+    .sr-main #srFilterPanel .filter-group {
+        gap: 4px;
+    }
+    .sr-main #srFilterPanel .filter-group label {
+        font-size: 12px;
+    }
+    .sr-main #srAgentSearch {
+        padding: 6px 10px;
+        font-size: 12px;
+        border-radius: 6px;
+    }
+    .sr-main #srFilterPanel .btn-clear {
+        padding: 5px 10px;
+        font-size: 12px;
+    }
+    .sr-main #srFilterPanel .status-text {
+        font-size: 11px;
+    }
+    .sr-main #srMatchNote:empty {
+        display: none;
+    }
+    .sr-main .sr-legend {
+        font-size: 10.5px;
+        line-height: 1.35;
+    }
+    .sr-main .sr-legend-hint {
+        display: none;
+    }
+}
+
+/* Phone left panel: the copyright line shrinks with the rest (2026-12-07). */
+@media (max-width: 600px) {
+    body aside.sidebar .sidebar-copyright {
+        font-size: 9.5px;
+        margin-top: 24px;
+    }
+}
+
+/* Left panel Account: Logout and Admin side by side, sharing the row
+   equally; Logout fills it alone for non-admins (user, 7 Dec 2026). */
+.account-actions {
+    display: flex;
+    gap: 8px;
+}
+.account-actions > .btn {
+    flex: 1 1 0;
+    min-width: 0;
+    margin: 0;
+    justify-content: center;
+    white-space: nowrap;
 }
