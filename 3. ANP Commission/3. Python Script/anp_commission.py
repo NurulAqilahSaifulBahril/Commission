@@ -594,14 +594,25 @@ def resolve_customer_name(
     return ""
 
 
+# Set by the dashboard: invoice_number -> the last day of the month a Special
+# Case payout (advance or full) was approved for. Such a case counts in that
+# month when it is earlier than its paid-on month (user, 7 Dec 2026).
+ANP_MONTH_OVERRIDES: dict[str, date] = {}
+
+
 def anp_month_date(invoice: dict[str, Any]) -> date | None:
     """The date whose month an invoice's ANP counts in: its 1st payment's
     paid-on date (user, 2026-11-18). An ANP_SAME_MONTH_EXCEPTIONS invoice
-    keeps its invoice date, the month it was approved in."""
+    keeps its invoice date, the month it was approved in. A Special Case
+    approval (ANP_MONTH_OVERRIDES) pulls it forward to the approved month."""
     inv_num = str(invoice.get("invoice_number") or "").strip()
     if inv_num in ANP_SAME_MONTH_EXCEPTIONS:
         return parse_date(invoice.get("invoice_date"))
-    return parse_date(invoice.get("1st_payment_date"))
+    paid = parse_date(invoice.get("1st_payment_date"))
+    approved = ANP_MONTH_OVERRIDES.get(inv_num)
+    if approved is not None and paid is not None             and (approved.year, approved.month) < (paid.year, paid.month):
+        return approved
+    return paid
 
 
 def invoice_in_period(

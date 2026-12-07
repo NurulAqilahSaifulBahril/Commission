@@ -4063,7 +4063,10 @@ body {
 }
 
 /* Million Dollar Producer Club panel on the Overview (2026-12-04). */
-.mdpc-panel {
+/* Every Sales Leaderboard box carries the Million Dollar Producer Club's
+   gold top bar (user, 2026-12-07). */
+.mdpc-panel,
+.tp-panel {
     border-top: 3px solid #d4a017;
 }
 
@@ -4295,7 +4298,7 @@ body {
 .tp-channel.out { color: #B54A1D; }
 
 /* Internal / Outsource Sales Agent Full Ranking (user, 2026-12-04): two cards
-   under the leaderboard, side by side on a wide screen, stacked otherwise. */
+   under the leaderboard, Outsource under Internal. */
 .lb-rank-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -4304,11 +4307,7 @@ body {
     align-items: start;
 }
 
-@media (min-width: 1000px) {
-    .lb-rank-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-}
+/* Outsource always sits under Internal, on every screen (user, 2026-12-07). */
 
 .lb-rank-grid .top-name {
     white-space: normal;
@@ -4318,7 +4317,7 @@ body {
 
 .fr-list .tp-cases {
     width: 44px;
-    text-align: right;
+    text-align: center;
     flex-shrink: 0;
 }
 
@@ -4536,5 +4535,273 @@ body {
 @media (max-width: 600px) {
     .overview-main .overview-cards-row .metric-details .metric-value {
         font-size: clamp(11px, 3.7vw, 14px);
+    }
+}
+
+/* "46 cases" sits in its own fixed-width column, centred, so the counts
+   line up down every Sales Leaderboard box (user, 2026-12-07). */
+.tp-count {
+    min-width: 64px;
+    text-align: center;
+    flex-shrink: 0;
+}
+
+/* The RM amount beside it gets a fixed, right-aligned width too: otherwise a
+   shorter amount (RM 960,849.00 next to RM 1,772,460.87) leaves more room and
+   shifts that row's cases column (user, 2026-12-07). */
+.top-row:has(.tp-count) > .tp-ans:not(.tp-count),
+.top-row:has(.tp-count) > .tp-cases:not(.tp-count):not(.tr-since) {
+    min-width: 118px;
+    text-align: right;
+    flex-shrink: 0;
+}
+
+@media (max-width: 600px) {
+    .top-row:has(.tp-count) > .tp-ans:not(.tp-count),
+    .top-row:has(.tp-count) > .tp-cases:not(.tp-count):not(.tr-since) {
+        min-width: 96px;
+    }
+}
+
+/* Sales Report on a phone: the five summary cards (Total Cases, Total Net
+   Sales, Internal, Outsource, ESA Qualified) in one row, scaled down; the
+   per-branch lines under Internal / Outsource are left to the wider screens
+   (user, 2026-12-07). */
+@media (max-width: 600px) {
+    #srCards.metrics-row {
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 4px;
+    }
+
+    #srCards > .metric-card {
+        min-height: 0;
+        padding: 8px 4px;
+        border-radius: 8px;
+        gap: 0;
+        text-align: center;
+        justify-content: center;
+        align-items: flex-start;
+    }
+
+    #srCards .metric-card:hover {
+        transform: none;
+    }
+
+    #srCards .metric-details {
+        min-width: 0;
+        width: 100%;
+    }
+
+    #srCards .metric-details .metric-label {
+        font-size: 9px;
+        line-height: 1.2;
+        margin-bottom: 3px;
+    }
+
+    #srCards .metric-details .metric-value {
+        display: block;
+        font-size: 12px;
+        line-height: 1.2;
+        white-space: nowrap;
+    }
+
+    #srCards .metric-delta {
+        display: block;
+        font-size: 8px;
+        line-height: 1.2;
+        margin-top: 3px;
+    }
+
+    #srCards .sr-branches {
+        display: none;
+    }
+
+    /* The ESA bar amounts stay on wider screens. */
+    #srCards > .metric-card:last-child .metric-delta {
+        display: none;
+    }
+}
+
+/* Full Ranking: Branch and Collected columns before Cases (user,
+   2026-12-07). */
+.fr-list .fr-branch {
+    width: 90px;
+    flex-shrink: 0;
+    color: var(--text-muted);
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.fr-list .fr-collected {
+    width: 120px;
+    flex-shrink: 0;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.fr-list .fr-head .fr-branch,
+.fr-list .fr-head .fr-collected {
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+/* The agent name keeps a readable width; when the card is too narrow for
+   every column (a phone, or the two tables side by side on a small laptop)
+   the table scrolls sideways instead of squeezing the name. */
+.fr-list {
+    overflow-x: auto;
+}
+
+.fr-list .top-name {
+    flex: 1 0 130px;
+    min-width: 130px;
+}
+
+.fr-list .top-row {
+    min-width: 560px;
+}
+
+/* A fixed ANS width keeps the header and every row in the same columns. */
+.fr-list .tp-ans {
+    width: 120px;
+}
+
+@media (max-width: 600px) {
+    .fr-list .fr-branch {
+        width: 60px;
+        font-size: 10.5px;
+    }
+
+    .fr-list .fr-collected {
+        width: 96px;
+        font-size: 11px;
+    }
+
+    .fr-list .top-name {
+        flex-basis: 120px;
+        min-width: 120px;
+    }
+
+    .fr-list .top-row {
+        min-width: 500px;
+    }
+
+    .fr-list .tp-ans {
+        width: 100px;
+        min-width: 100px;
+    }
+}
+
+/* Share / Reset link on the Sales Leaderboard (user, 2026-12-07): a hidden
+   button stays hidden even though .btn sets a display. */
+.header-actions .btn[hidden] {
+    display: none !important;
+}
+
+/* The shared, no-login leaderboard (/leaderboard): no menu, so the page
+   scrolls as a whole; logo by the title, period pickers by Export PDF. */
+body.lb-public .app-container {
+    height: auto;
+    min-height: 100vh;
+}
+
+body.lb-public .main-content {
+    height: auto;
+    overflow: visible;
+    max-width: 1500px;
+    margin: 0 auto;
+}
+
+.lb-public-logo {
+    height: 34px;
+    width: auto;
+    border-radius: 6px;
+    margin-bottom: 8px;
+    display: block;
+}
+
+.lb-public-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.lb-public-select {
+    margin-bottom: 0;
+    min-width: 150px;
+}
+
+.lb-public-select select {
+    background-color: #ffffff;
+    border: 1px solid var(--border-color);
+    color: var(--text-main);
+    font-size: 14px;
+    padding: 9px 32px 9px 12px;
+}
+
+.lb-public-select select:hover {
+    background-color: #f8fafc;
+}
+
+@media (max-width: 600px) {
+    body.lb-public .main-content {
+        padding: 14px;
+    }
+
+    .lb-public-select {
+        min-width: 0;
+        flex: 1 1 130px;
+    }
+}
+
+/* Full Ranking columns share the row evenly (user, 2026-12-07): Branch,
+   ANS, Collected and Cases one equal part each, Agent two parts for the
+   long names; the same in both tables and in the header. */
+.fr-list .top-name {
+    flex: 2 1 0;
+    min-width: 130px;
+}
+
+.fr-list .fr-branch,
+.fr-list .tp-ans,
+.fr-list .fr-collected,
+.fr-list .tp-cases {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 90px;
+}
+
+@media (max-width: 600px) {
+    .fr-list .top-name {
+        min-width: 120px;
+    }
+
+    .fr-list .fr-branch,
+    .fr-list .tp-cases {
+        min-width: 56px;
+    }
+
+    .fr-list .tp-ans,
+    .fr-list .fr-collected {
+        min-width: 100px;
+    }
+}
+
+/* INT / OUT sits after the agent name in its own centred column (user,
+   2026-12-07), so the tags line up down every Sales Leaderboard box. */
+.top-row .top-tag {
+    width: 40px;
+    flex-shrink: 0;
+    text-align: center;
+}
+
+@media (max-width: 600px) {
+    .top-row .top-tag {
+        width: 30px;
     }
 }

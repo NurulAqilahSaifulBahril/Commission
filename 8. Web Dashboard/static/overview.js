@@ -6,6 +6,11 @@
 
     const state = { year: "2026", month: "0" };
 
+    // The shared, no-login copy at /leaderboard?key=... (user, 2026-12-07)
+    // reads the same data through the key instead of a login.
+    const PUBLIC_VIEW = window.location.pathname.replace(/\/+$/, "") === "/leaderboard";
+    const SHARE_KEY = new URLSearchParams(window.location.search).get("key") || "";
+    const keyParam = () => (PUBLIC_VIEW ? `&key=${encodeURIComponent(SHARE_KEY)}` : "");
     const yearSelect = document.getElementById("yearSelect");
     const monthSelect = document.getElementById("monthSelect");
     const cardsRow = document.getElementById("overviewCards");
@@ -69,8 +74,8 @@
     const CALC_TIPS = {
         "Total Agents":
             "<b>Total Agents</b>Internal and Outsource agents with a line in the Commission Report for the period. An agent who sells in several months is counted once.",
-        "Total Customers/ Invoices":
-            "<b>Total Customers/ Invoices</b>Distinct agent + customer pairs in the Commission Report for the period, Internal and Outsource together. Each customer is counted once per agent, however many months they appear in.",
+        "Total Cases":
+            "<b>Total Cases</b>Distinct agent + customer pairs in the Commission Report for the period, Internal and Outsource together. Each customer is counted once per agent, however many months they appear in.",
         "Total Sales":
             "<b>Total Sales</b>Sum of every agent's sales value in the Commission Report for the period, Internal and Outsource together. Shown in millions (m) or thousands (k).",
         "Total Collected Payment":
@@ -92,9 +97,9 @@
         trOutList:
             `<b>Top Rookie · Outsource</b>Rookie = first ever invoice on or after 1 Oct 2025 (all spellings of the agent's name combined). Outsource rookies ranked by Sales Report ACC ANS, ${SR_PERIOD}. Top 5.`,
         frIntList:
-            `<b>Internal Sales Agent Full Ranking</b>Every Internal agent with ANS in the period, ranked by Sales Report ACC ANS, ${SR_PERIOD}. No cut-off. Cases = Sales Report ACC number of cases.`,
+            `<b>Internal Sales Agent Full Ranking</b>Every Internal agent with ANS in the period, ranked by Sales Report ACC ANS, ${SR_PERIOD}. No cut-off. Branch = the agent's Sales Report branch; Collected = Sales Report Collected Payment; Cases = Sales Report ACC number of cases.`,
         frOutList:
-            `<b>Outsource Sales Agent Full Ranking</b>Every Outsource agent with ANS in the period, ranked by Sales Report ACC ANS, ${SR_PERIOD}. No cut-off. Cases = Sales Report ACC number of cases.`,
+            `<b>Outsource Sales Agent Full Ranking</b>Every Outsource agent with ANS in the period, ranked by Sales Report ACC ANS, ${SR_PERIOD}. No cut-off. Branch = the agent's Sales Report branch; Collected = Sales Report Collected Payment; Cases = Sales Report ACC number of cases.`,
     };
 
     /** Puts each panel's explanation in a hover box and an ⓘ beside its title. */
@@ -140,7 +145,7 @@
         cardsRow.innerHTML = [
             makeCard("Total Agents", String(totals.agents ?? 0),
                 deltaText(totals.agents, prev ? p.agents : null, "count")),
-            makeCard("Total Customers/ Invoices", String(totals.customers ?? 0),
+            makeCard("Total Cases", String(totals.customers ?? 0),
                 deltaText(totals.customers, prev ? p.customers : null, "count")),
             makeCard("Total Sales", fmtCompact(totals.sales), deltaText(totals.sales, prev ? p.sales : null)),
             // Cash received in the period (payment date), any invoice.
@@ -179,8 +184,8 @@
             return `
             <div class="top-row mdpc-row">
                 <span class="top-rank rank-circle${i === 0 ? " rank-first" : ""}">${i + 1}</span>
-                <span class="top-tag ${internal ? "int" : "out"}">${internal ? "INT" : "OUT"}</span>
                 <span class="top-name">${escapeHtml(titleCase(m.agent))}</span>
+                <span class="top-tag ${internal ? "int" : "out"}">${internal ? "INT" : "OUT"}</span>
                 <span class="top-amt">${fmtRM(m.collected)}</span>
             </div>`;
         }).join("");
@@ -205,7 +210,7 @@
                 <div class="top-row">
                     <span class="top-rank rank-circle${i === 0 ? " rank-first" : ""}">${i + 1}</span>
                     <span class="top-name">${escapeHtml(titleCase(r.agent))}</span>
-                    <span class="tp-cases">${r.cases} ${r.cases === 1 ? "case" : "cases"}</span>
+                    <span class="tp-cases tp-count">${r.cases} ${r.cases === 1 ? "case" : "cases"}</span>
                     <span class="top-amt tp-ans">${fmtRM(r.ans)}</span>
                 </div>`).join("")
                 : `<div class="top-row"><span class="top-empty">No ${label} sales this year yet.</span></div>`;
@@ -234,10 +239,10 @@
             return `
             <div class="top-row">
                 <span class="top-rank rank-circle${i === 0 ? " rank-first" : ""}">${i + 1}</span>
-                <span class="top-tag ${internal ? "int" : "out"}">${internal ? "INT" : "OUT"}</span>
                 <span class="top-name">${escapeHtml(titleCase(r.agent))}</span>
+                <span class="top-tag ${internal ? "int" : "out"}">${internal ? "INT" : "OUT"}</span>
                 <span class="tp-cases">${fmtRM(r.ans)}</span>
-                <span class="top-amt tp-ans">${r.cases} ${r.cases === 1 ? "case" : "cases"}</span>
+                <span class="top-amt tp-ans tp-count">${r.cases} ${r.cases === 1 ? "case" : "cases"}</span>
             </div>`;
         }).join("");
     }
@@ -264,9 +269,9 @@
             return `
             <div class="top-row">
                 <span class="top-rank rank-circle${i === 0 ? " rank-first" : ""}">${i + 1}</span>
-                <span class="top-tag ${internal ? "int" : "out"}">${internal ? "INT" : "OUT"}</span>
                 <span class="top-name br-name">${escapeHtml((r.agents && r.agents.length ? r.agents : [r.agent]).map(titleCase).join(" & "))}
                     <span class="br-deal" title="${escapeHtml(deal)}">${escapeHtml(deal)}</span></span>
+                <span class="top-tag ${internal ? "int" : "out"}">${internal ? "INT" : "OUT"}</span>
                 <span class="top-amt tp-ans">${fmtRM(r.ans)}</span>
             </div>`;
         }).join("");
@@ -297,9 +302,9 @@
             return `
             <div class="top-row" title="${escapeHtml(tip)}">
                 <span class="top-rank rank-circle${i === 0 ? " rank-first" : ""}">${i + 1}</span>
-                <span class="top-tag out">OUT</span>
                 <span class="top-name br-name">${escapeHtml(titleCase(r.agent))}
                     <span class="br-deal">Own ${escapeHtml(fmtRM(r.own_ans))} · ${n} direct ${n === 1 ? "member" : "members"}</span></span>
+                <span class="top-tag out">OUT</span>
                 <span class="top-amt tp-ans">${fmtRM(r.team_ans)}</span>
             </div>`;
         }).join("");
@@ -334,7 +339,7 @@
                     <span class="top-rank rank-circle${i === 0 ? " rank-first" : ""}">${i + 1}</span>
                     <span class="top-name" title="First sale ${escapeHtml(fmtDay(r.first_sale))}">${escapeHtml(titleCase(r.agent))}</span>
                     <span class="tp-cases tr-since">since ${escapeHtml(fmtDay(r.first_sale))}</span>
-                    <span class="tp-cases">${r.cases} ${r.cases === 1 ? "case" : "cases"}</span>
+                    <span class="tp-cases tp-count">${r.cases} ${r.cases === 1 ? "case" : "cases"}</span>
                     <span class="top-amt tp-ans">${fmtRM(r.ans)}</span>
                 </div>`).join("")
                 : `<div class="top-row"><span class="top-empty">No ${label} rookie sales this year yet.</span></div>`;
@@ -364,18 +369,29 @@
                 <div class="top-row fr-head">
                     <span class="fr-rank-h">#</span>
                     <span class="top-name">Agent</span>
-                    <span class="tp-cases">Cases</span>
+                    <span class="fr-branch">Branch</span>
                     <span class="top-amt tp-ans">ANS</span>
+                    <span class="fr-collected">Collected</span>
+                    <span class="tp-cases">Cases</span>
                 </div>` + rows.map((r, i) => `
                 <div class="top-row">
                     <span class="top-rank rank-circle${i === 0 ? " rank-first" : ""}">${i + 1}</span>
                     <span class="top-name">${escapeHtml(titleCase(r.agent))}</span>
-                    <span class="tp-cases">${r.cases}</span>
+                    <span class="fr-branch">${escapeHtml(frBranch(r.branch))}</span>
                     <span class="top-amt tp-ans">${fmtRM(r.ans)}</span>
+                    <span class="fr-collected">${r.collected == null ? "-" : fmtRM(r.collected)}</span>
+                    <span class="tp-cases">${r.cases}</span>
                 </div>`).join("");
         };
         fill("frIntList", "frIntRule", "Internal", data && data.internal);
         fill("frOutList", "frOutRule", "Outsource", data && data.outsource);
+    }
+
+    /** Branch cell on the Full Ranking: the Sales Report's branch, "-" when
+     *  the agent has none. */
+    function frBranch(b) {
+        const t = String(b || "").trim();
+        return !t || t === "(unassigned)" ? "-" : t;
     }
 
     function setBusy(busy) {
@@ -396,7 +412,8 @@
         setBusy(true);
         emptyView.classList.add("hidden");
         try {
-            const res = await fetch(`/api/overview?year=${encodeURIComponent(state.year)}&month=${encodeURIComponent(state.month)}`);
+            const base = PUBLIC_VIEW ? "/api/public/overview" : "/api/overview";
+            const res = await fetch(`${base}?year=${encodeURIComponent(state.year)}&month=${encodeURIComponent(state.month)}${keyParam()}`);
             const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.error || "Failed to load overview");
 
@@ -478,8 +495,9 @@
         btn.disabled = true;
         btn.innerHTML = '<span class="icon">⏳</span> Building PDF…';
         try {
-            const url = `/api/overview/pdf?year=${encodeURIComponent(state.year)}`
-                + `&month=${encodeURIComponent(state.month)}`;
+            const url = `${PUBLIC_VIEW ? "/api/public/overview/pdf" : "/api/overview/pdf"}`
+                + `?year=${encodeURIComponent(state.year)}`
+                + `&month=${encodeURIComponent(state.month)}${keyParam()}`;
             const res = await fetch(url);
             if (!res.ok) {
                 const body = await res.json().catch(() => ({}));
@@ -506,6 +524,56 @@
         }
     }
 
+    /** Share (user, 2026-12-07): the no-login leaderboard link, through the
+     *  phone's share sheet where there is one, else copied to the clipboard. */
+    async function shareLeaderboard() {
+        const btn = document.getElementById("lbShare");
+        if (!btn || btn.disabled) return;
+        btn.disabled = true;
+        try {
+            const res = await fetch("/api/leaderboard/share-link");
+            const body = await res.json().catch(() => ({}));
+            if (!res.ok || !body.url) throw new Error(body.error || "Could not make the share link.");
+            const title = `${state.year} Sales Leaderboard`;
+            if (navigator.share) {
+                try {
+                    await navigator.share({ title, text: `${title} (live)`, url: body.url });
+                    return;
+                } catch (err) {
+                    if (err && err.name === "AbortError") return;   // closed the sheet
+                }
+            }
+            await copyText(body.url);
+            flashButton(btn, "✅ Link copied");
+        } catch (err) {
+            console.error("Share failed:", err);
+            alert(err.message);
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    async function copyText(text) {
+        if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+            return;
+        }
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+    }
+
+    function flashButton(btn, text) {
+        const label = btn.innerHTML;
+        btn.innerHTML = text;
+        setTimeout(() => { btn.innerHTML = label; }, 1800);
+    }
+
     function init() {
         state.year = yearSelect.value;
         // Opening the Sales Leaderboard always starts on "All months (year to
@@ -518,6 +586,9 @@
         const pdfBtn = document.getElementById("lbExportPdf");
         if (pdfBtn) pdfBtn.addEventListener("click", exportPdf);
 
+        const shareBtn = document.getElementById("lbShare");
+        if (shareBtn) shareBtn.addEventListener("click", shareLeaderboard);
+
         const logoutBtn = document.getElementById("logoutBtn");
         if (logoutBtn) {
             logoutBtn.addEventListener("click", async () => {
@@ -526,7 +597,7 @@
             });
         }
 
-        initAccountBar();
+        if (!PUBLIC_VIEW) initAccountBar();
         loadOverview();
     }
 

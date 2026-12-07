@@ -1052,6 +1052,9 @@ def fetch_internal_anp(year: int, h1_only: bool = True):
     period_start = date(year, 1, 1)
     period_end = date(year, 6, 30) if h1_only else date(year, 12, 31)
     payout_label = f"invoice-year-{year}-h1" if h1_only else f"invoice-year-{year}"
+    # A Special Case approval pulls the case's ANP month forward to the
+    # month it was approved for (user, 7 Dec 2026).
+    anp.ANP_MONTH_OVERRIDES = payout_approval_month_dates()
     detail_rows, summary_rows = anp.build_report_rows(
         agents, invoices, planning, customers, period_start, period_end, payout_label,
         ep_lookup=_anp_ep_lookup(year),  # late entries count too (paid-on month, user 2026-11-18)
@@ -1518,6 +1521,9 @@ def fetch_outsource_anp(year: int, h1_only: bool = True):
     period_start = date(year, 1, 1)
     period_end = date(year, 6, 30) if h1_only else date(year, 12, 31)
     payout_label = f"invoice-year-{year}-h1" if h1_only else f"invoice-year-{year}"
+    # A Special Case approval pulls the case's ANP month forward to the
+    # month it was approved for (user, 7 Dec 2026).
+    anp.ANP_MONTH_OVERRIDES = payout_approval_month_dates()
     detail_rows, summary_rows = anp.build_report_rows(
         agents, invoices, planning, customers, period_start, period_end, payout_label,
         ep_lookup=_anp_ep_lookup(year),  # late entries count too (paid-on month, user 2026-11-18)
@@ -2405,6 +2411,32 @@ def payout_approval_info(agent_type: str, kind: str = "full") -> dict:
 
 def clear_payout_approvals() -> None:
     _PAYOUT_APPROVAL_CACHE.clear()
+
+
+def payout_approval_month_dates(agent_type: str | None = None) -> dict:
+    """invoice_number -> the last day (date) of the month its Special Case
+    payout was approved for, advance or full; the earlier when it has both.
+    agent_type None reads both channels.
+
+    An approval moves the case into that month for every other commission
+    too -- ANP, the Sales Report, EGA/ESA, the leaderboard (user, 7 Dec
+    2026: Tor Sok Chin, invoiced 29 Oct, first paid 1 Nov, approved for
+    October). Callers only ever pull a case EARLIER with it: a case already
+    counted in an earlier month stays there."""
+    import calendar as _cal
+    from datetime import date as _date
+    out: dict = {}
+    for at in ([agent_type] if agent_type else ["internal", "outsource"]):
+        sets = _payout_approval_sets(at)
+        for kind in ("advance", "full"):
+            for inv, (y, m) in sets[kind].items():
+                try:
+                    d = _date(int(y), int(m), _cal.monthrange(int(y), int(m))[1])
+                except (TypeError, ValueError):
+                    continue
+                if inv not in out or d < out[inv]:
+                    out[inv] = d
+    return out
 
 
 def apply_payout_approvals(basic_lines: list, nfp_rows: list, nfp_by_inv_all: dict,

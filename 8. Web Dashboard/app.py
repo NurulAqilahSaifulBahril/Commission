@@ -395,7 +395,7 @@ def _clear_derived_caches():
     for cache in (_SALES_REPORT_PAYLOAD_CACHE, _FIRST_PAYMENT_CACHE,
                   _PAYMENTS_CACHE, _PAYMENT_ROWS_CACHE,
                   _LIVE_CUSTOMER_DATES_CACHE, _RESTATED_PLACEMENT_CACHE,
-                  _ANP_FIRST_PAYMENT_CACHE):
+                  _ANP_FIRST_PAYMENT_CACHE, _APPROVAL_MOVED_CACHE):
         cache.clear()
 
 
@@ -3640,10 +3640,14 @@ def _overview_sales_report_lists(year: int, through: int | None):
     members.sort(key=lambda m: -m["collected"])
     # Top Producers, split into Internal and Outsource agents (user, 4 Dec
     # 2026): top 5 of each by ACC ANS, each ranked within its own channel.
+    # Branch and Collected Payment ride along for the Full Ranking tables
+    # (user, 2026-12-07: Branch, Collected before Cases).
     ranked = sorted(
         ({"agent": a.get("agent") or "", "channel": a.get("channel") or "",
           "ans": round(float(a.get("acc_ans") or 0), 2),
-          "cases": int(a.get("acc_noc") or 0)}
+          "cases": int(a.get("acc_noc") or 0),
+          "branch": str(a.get("branch") or "").strip(),
+          "collected": round(float(a.get("collected") or 0), 2)}
          for a in agents if float(a.get("acc_ans") or 0) > 0),
         key=lambda r: -r["ans"])
     producers = {
@@ -4087,7 +4091,8 @@ def _sales_leaderboard_pdf(data: dict) -> bytes:
         flow = [P(t, st_h), P(escape(rule), st_rule), Spacer(1, 3)]
         body = []
         if header:
-            body.append([P("#", st_head)] + [P(h, st_head) for h in header])
+            body.append([P("#", st_head)] + [h if isinstance(h, Paragraph) else P(h, st_head)
+                                             for h in header])
         if not rows:
             body.append([P("", st_cell), P("<i>None yet.</i>", st_small)] + [""] * (len(widths) - 2))
         # The rank is a plain table string, not a Paragraph, so "19" can never
@@ -4163,7 +4168,7 @@ def _sales_leaderboard_pdf(data: dict) -> bytes:
     # The four dark cards.
     tot = data.get("totals") or {}
     cards = [("Total Agents", str(tot.get("agents") or 0)),
-             ("Total Customers/ Invoices", str(tot.get("customers") or 0)),
+             ("Total Cases", str(tot.get("customers") or 0)),
              ("Total Sales", compact(tot.get("sales"))),
              ("Total Collected Payment", compact(tot.get("collected")))]
     cw = (full_w - 3 * 4 * mm) / 4
@@ -4189,18 +4194,23 @@ def _sales_leaderboard_pdf(data: dict) -> bytes:
                  right(rm(r.get("ans")))] for r in (rows or [])]
 
     pw = [rank_w, inner - rank_w - 40 - 72, 40, 72]
+    # INT / OUT in its own centred column after the name (user, 2026-12-07).
+    tag_w = 24
+
+    def tag_cell(channel):
+        return P(tag(channel), ParagraphStyle("tagc", parent=st_cell, alignment=1))
 
     # Million Dollar Producer Club + Top Number of Cases
-    club = [[P(tag(m.get("channel")) + " " + escape(_lb_title_case(m.get("agent")))),
+    club = [[P(escape(_lb_title_case(m.get("agent")))), tag_cell(m.get("channel")),
              right(rm(m.get("collected")))] for m in (data.get("million_club") or [])]
     club_p = panel("Million Dollar Producer Club",
                    f"Collected Payment >= RM {float(data.get('million_club_bar') or 1e6):,.0f} · {panel_period}",
-                   club, [rank_w, inner - rank_w - 78, 78], half_w)
-    cases = [[P(tag(r.get("channel")) + " " + escape(_lb_title_case(r.get("agent")))),
+                   club, [rank_w, inner - rank_w - tag_w - 78, tag_w, 78], half_w)
+    cases = [[P(escape(_lb_title_case(r.get("agent")))), tag_cell(r.get("channel")),
               small_right(rm(r.get("ans"))),
               right(f'{int(r.get("cases") or 0)} cases')] for r in (data.get("top_cases") or [])]
     cases_p = panel("Top Number of Cases", f"Top 5 by number of cases · {panel_period}",
-                    cases, [rank_w, inner - rank_w - 62 - 46, 62, 46], half_w)
+                    cases, [rank_w, inner - rank_w - tag_w - 62 - 46, tag_w, 62, 46], half_w)
     story += [pair(club_p, cases_p), Spacer(1, vgap)]
 
     tp = data.get("top_producers") or {}
@@ -4219,21 +4229,23 @@ def _sales_leaderboard_pdf(data: dict) -> bytes:
         if len(cust) > 44:  # one line under the name, as on the page
             cust = cust[:43].rstrip() + "…"
         deal = escape(cust) + (f" · {_LB_MONTHS[mo - 1][:3]}" if mo else "")
-        br_rows.append([P(tag(r.get("channel")) + " " + names + f'<br/><font size="6.5" color="#64748b">{deal}</font>'),
+        br_rows.append([P(names + f'<br/><font size="6.5" color="#64748b">{deal}</font>'),
+                        tag_cell(r.get("channel")),
                         right(rm(r.get("ans")))])
     br_p = panel("Big Record Breaker",
                  f"Top 5 single cases by ANS · all combined, 100% credit · {panel_period}",
-                 br_rows, [rank_w, inner - rank_w - 72, 72], half_w)
+                 br_rows, [rank_w, inner - rank_w - tag_w - 72, tag_w, 72], half_w)
     dg_rows = []
     for r in (data.get("direct_groups") or []):
         nm = len(r.get("members") or [])
         sub = f'Own {rm(r.get("own_ans"))} · {nm} direct member{"" if nm == 1 else "s"}'
-        dg_rows.append([P(tag(r.get("channel")) + " " + escape(_lb_title_case(r.get("agent")))
+        dg_rows.append([P(escape(_lb_title_case(r.get("agent")))
                           + f'<br/><font size="6.5" color="#64748b">{escape(sub)}</font>'),
+                        tag_cell(r.get("channel")),
                         right(rm(r.get("team_ans")))])
     dg_p = panel("Top Direct Group",
                  f"Outsource leader · by team total ANS (own + direct team) · {panel_period}",
-                 dg_rows, [rank_w, inner - rank_w - 72, 72], half_w)
+                 dg_rows, [rank_w, inner - rank_w - tag_w - 72, tag_w, 72], half_w)
     story += [pair(br_p, dg_p), Spacer(1, vgap)]
 
     # Top Rookie Internal / Outsource
@@ -4262,22 +4274,35 @@ def _sales_leaderboard_pdf(data: dict) -> bytes:
         panel("Top Rookie", f"Joined from {fr_from} · Top 5 Outsource rookies by annual ANS · {panel_period}",
               rookie_rows(tr.get("outsource")), pw, half_w, "Outsource"))]
 
-    # Full rankings on a fresh page, side by side.
+    # Full rankings on a fresh page, one under the other at full width, with
+    # columns Agent, Branch, ANS, Collected, Cases as on the page (user, 2026-12-07).
     fr = data.get("full_ranking") or {}
-    fw = [rank_w, inner - rank_w - 30 - 72, 30, 72]
+    full_inner = full_w - 12
+    branch_w, coll_w, cases_w, ans_w = 70, 80, 34, 80
+    fw = [rank_w, full_inner - rank_w - branch_w - coll_w - cases_w - ans_w,
+          branch_w, ans_w, coll_w, cases_w]
+
+    def fr_branch(b) -> str:
+        t = str(b or "").strip()
+        return "-" if not t or t == "(unassigned)" else t
 
     def full_rows(rows):
         return [[P(escape(_lb_title_case(r.get("agent")))),
-                 small_right(str(int(r.get("cases") or 0))),
-                 right(rm(r.get("ans")))] for r in (rows or [])]
+                 P(escape(fr_branch(r.get("branch"))), st_small),
+                 right(rm(r.get("ans"))),
+                 small_right(rm(r.get("collected")) if r.get("collected") is not None else "-"),
+                 small_right(str(int(r.get("cases") or 0)))] for r in (rows or [])]
+    st_head_r = ParagraphStyle("fr_head_r", parent=st_head, alignment=2)
+    fr_header = ["Agent", "Branch"] + [P(h, st_head_r) for h in ("ANS", "Collected", "Cases")]
     fi, fo = fr.get("internal") or [], fr.get("outsource") or []
-    story += [PageBreak(), pair(
-        panel("Internal Sales Agent Full Ranking",
-              f"{len(fi)} agent{'' if len(fi) == 1 else 's'} · ranked by annual ANS · {panel_period}",
-              full_rows(fi), fw, half_w, header=["Agent", "Cases", "ANS"]),
-        panel("Outsource Sales Agent Full Ranking",
-              f"{len(fo)} agent{'' if len(fo) == 1 else 's'} · ranked by annual ANS · {panel_period}",
-              full_rows(fo), fw, half_w, header=["Agent", "Cases", "ANS"]))]
+    story += [PageBreak(),
+              panel("Internal Sales Agent Full Ranking",
+                    f"{len(fi)} agent{'' if len(fi) == 1 else 's'} · ranked by annual ANS · {panel_period}",
+                    full_rows(fi), fw, full_w, header=fr_header),
+              Spacer(1, vgap * 2),
+              panel("Outsource Sales Agent Full Ranking",
+                    f"{len(fo)} agent{'' if len(fo) == 1 else 's'} · ranked by annual ANS · {panel_period}",
+                    full_rows(fo), fw, full_w, header=fr_header)]
 
     def footer(canvas, doc):
         canvas.saveState()
@@ -4301,7 +4326,9 @@ def get_overview_pdf():
     """Export PDF on the Sales Leaderboard (user, 4 Dec 2026): the same data
     as /api/overview for the year and period chosen, laid out as a PDF."""
     try:
-        res = get_overview()
+        # The undecorated view: this route (or the share link's) has already
+        # checked who may see it.
+        res = get_overview.__wrapped__()
         status = 200
         if isinstance(res, tuple):
             res, status = res[0], res[1]
@@ -4324,6 +4351,112 @@ def get_overview_pdf():
     except Exception:
         _log("[SALES LEADERBOARD PDF ERROR]\n" + traceback.format_exc())
         return jsonify({"error": "Failed to build the Sales Leaderboard PDF."}), 500
+
+
+# ── Sales Leaderboard share link (user, 2026-12-07) ─────────────────────────
+#
+# A no-login, read-only copy of the Sales Leaderboard at /leaderboard?key=...,
+# showing everything the signed-in page shows ("show all from sales
+# leaderboard"). The key is a long random token kept in dashboard_settings, shared
+# by every server on the same database, so a link made on this PC works on
+# Railway too. Resetting it (admin) kills every link already sent. Nothing
+# else in the system opens with the key.
+
+LEADERBOARD_SHARE_SETTING = "leaderboard_share_key"
+PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "https://commissionsystem.up.railway.app").rstrip("/")
+
+
+def _leaderboard_share_key(create: bool = False, username: str = "system") -> str | None:
+    key = db.get_app_setting(LEADERBOARD_SHARE_SETTING)
+    if not key and create:
+        import secrets as _secrets
+        key = _secrets.token_urlsafe(24)
+        db.set_app_setting(LEADERBOARD_SHARE_SETTING, key, username)
+    return key or None
+
+
+def _leaderboard_key_ok(given: str | None) -> bool:
+    import hmac
+    given = str(given or "").strip()
+    if not given:
+        return False
+    try:
+        key = _leaderboard_share_key()
+    except Exception:
+        _log("[LEADERBOARD SHARE] key lookup failed: " + traceback.format_exc())
+        return False
+    return bool(key) and hmac.compare_digest(given, key)
+
+
+def _leaderboard_share_url(key: str) -> str:
+    # The public address, not this PC's localhost, so a link made here works
+    # for whoever receives it.
+    return f"{PUBLIC_BASE_URL}/leaderboard?key={key}"
+
+
+_LEADERBOARD_LINK_DEAD = (
+    "<!DOCTYPE html><html><head><meta charset='utf-8'>"
+    "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+    "<title>Sales Leaderboard</title></head>"
+    "<body style='font-family:Inter,Arial,sans-serif;background:#f4f6f9;color:#0f172a;"
+    "display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0'>"
+    "<div style='text-align:center;padding:24px'><h2>This link is not valid</h2>"
+    "<p style='color:#64748b'>Ask for a new Sales Leaderboard link.</p></div></body></html>")
+
+
+@app.route("/leaderboard")
+def public_leaderboard_page():
+    """The shared, no-login Sales Leaderboard."""
+    if not _leaderboard_key_ok(request.args.get("key")):
+        return _no_store(make_response(_LEADERBOARD_LINK_DEAD, 404))
+    resp = make_response(send_from_directory(str(CURRENT_DIR / "static"), "leaderboard.html"))
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return _no_store(resp)
+
+
+@app.route("/api/public/overview")
+def public_overview():
+    """/api/overview for a valid share key, without a login."""
+    if not _leaderboard_key_ok(request.args.get("key")):
+        return jsonify({"error": "This link is not valid"}), 404
+    return get_overview.__wrapped__()
+
+
+@app.route("/api/public/overview/pdf")
+def public_overview_pdf():
+    """The leaderboard PDF for a valid share key, without a login."""
+    if not _leaderboard_key_ok(request.args.get("key")):
+        return jsonify({"error": "This link is not valid"}), 404
+    return get_overview_pdf.__wrapped__()
+
+
+@app.route("/api/leaderboard/share-link")
+@login_required
+def leaderboard_share_link():
+    """The link the Share button sends; made on first use."""
+    try:
+        user = auth.current_user() or {}
+        key = _leaderboard_share_key(create=True, username=user.get("username") or "system")
+        return _no_store(jsonify({"url": _leaderboard_share_url(key)}))
+    except Exception:
+        _log("[LEADERBOARD SHARE] link failed: " + traceback.format_exc())
+        return jsonify({"error": "Could not make the share link."}), 500
+
+
+@app.route("/api/leaderboard/share-link/reset", methods=["POST"])
+@admin_required
+def leaderboard_share_link_reset():
+    """A new key: every link sent before stops working."""
+    import secrets as _secrets
+    try:
+        user = auth.current_user() or {}
+        key = _secrets.token_urlsafe(24)
+        db.set_app_setting(LEADERBOARD_SHARE_SETTING, key, user.get("username") or "admin")
+        return _no_store(jsonify({"url": _leaderboard_share_url(key)}))
+    except Exception:
+        _log("[LEADERBOARD SHARE] reset failed: " + traceback.format_exc())
+        return jsonify({"error": "Could not reset the share link."}), 500
 
 
 # â”€â”€ Sales Report (EGA half-year sales table) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -5394,8 +5527,8 @@ def _sales_report_case_dates(year: int) -> dict[str, str]:
         return hit[1]
 
     sql = f"""
-        SELECT bubble_id, p1, c, late FROM (
-          SELECT i.bubble_id,
+        SELECT bubble_id, inv, p1, c, late FROM (
+          SELECT i.bubble_id, i.invoice_number AS inv,
                  COALESCE(fp.fd,
                           (i."1st_payment_date" AT TIME ZONE 'Asia/Kuala_Lumpur')::date) AS p1,
                  (fp.fd >= DATE '{SALES_REPORT_CREATED_AT_FROM}'
@@ -5448,18 +5581,44 @@ def _sales_report_case_dates(year: int) -> dict[str, str]:
 
     out: dict[str, str] = {}
     late: set = set()
+    moved: set = set()
+    # A Special Case approval (advance or full) moves the case into the month
+    # it was approved for, for every figure built on these dates -- Sales
+    # Report, EGA/ESA, the leaderboard (user, 7 Dec 2026: Tor Sok Chin,
+    # invoiced 29 Oct, first paid 1 Nov, approved for October). Only ever
+    # earlier: a case already counted in an earlier month stays there.
+    try:
+        approved = build_commission_pack.payout_approval_month_dates()
+    except Exception:
+        approved = {}
     for r in rows or []:
         bid = str(r.get("bubble_id") or "").strip()
         if not bid:
             continue
         paid = str(r.get("p1") or "")[:10]
+        appr = approved.get(str(r.get("inv") or "").strip())
+        if appr is not None and paid and appr.strftime("%Y-%m") < paid[:7]:
+            paid = appr.isoformat()
+            moved.add(bid)
         if paid:
             out[bid] = paid
         if str(r.get("late")).lower() in ("true", "t", "1"):
             late.add(bid)
     _FIRST_PAYMENT_CACHE[key] = (time.time(), out)
     _LATE_ENTRY_CACHE[key] = frozenset(late)
+    _APPROVAL_MOVED_CACHE[key] = frozenset(moved)
     return out
+
+
+_APPROVAL_MOVED_CACHE: dict[int, frozenset] = {}
+
+
+def _sales_report_approval_moved(year: int) -> frozenset:
+    """bubble_ids a Special Case approval pulled into an earlier month than
+    their first payment. Their money arrived after that month ends, so the
+    "no money by the period end" check reads the year's payments for them."""
+    _sales_report_case_dates(year)
+    return _APPROVAL_MOVED_CACHE.get(int(year), frozenset())
 
 
 _LATE_ENTRY_CACHE: dict[int, frozenset] = {}
@@ -6052,6 +6211,7 @@ def _ega_award_report(mod, out_mod, rows, year, upto_month, channel, carryover, 
     id_to_name: dict = {}
 
     first_paid = first_paid or {}
+    approval_moved = _sales_report_approval_moved(year)
     ep_windows = _ep_multiplier_windows()
     seen_bubble: set = set()
 
@@ -6094,7 +6254,8 @@ def _ega_award_report(mod, out_mod, rows, year, upto_month, channel, carryover, 
                          or inv_no in SALES_REPORT_EP_OVERRIDES
                          or str(bubble or "") in SALES_REPORT_SALES_ADJUSTMENTS
                          or inv_no in SALES_REPORT_SALES_ADJUSTMENTS)
-        if not is_overridden and payments and payments.get(str(bubble or ""), zero) <= 0:
+        pay_src = paid_to_date if str(bubble or "") in approval_moved else payments
+        if not is_overridden and payments and pay_src.get(str(bubble or ""), zero) <= 0:
             continue
         if solar_ev is not None and not is_overridden and str(bubble or "") not in solar_ev:
             continue
@@ -6519,6 +6680,7 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
     price_records = _sales_report_price_records(year)
     # Everything paid on the year's invoices so far, for "fully paid".
     paid_to_date = _sales_report_payments(year, 12)
+    approval_moved = _sales_report_approval_moved(year)
     rates_dir = str(REPO_ROOT / "1. Basic Commission" / "3. Python Script")
     if rates_dir not in sys.path:
         sys.path.append(rates_dir)
@@ -6572,7 +6734,8 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
                          or str(r.get("invoice_number") or "") in SALES_REPORT_EP_OVERRIDES
                          or str(bubble or "") in SALES_REPORT_SALES_ADJUSTMENTS
                          or str(r.get("invoice_number") or "") in SALES_REPORT_SALES_ADJUSTMENTS)
-        if not is_overridden and payments and payments.get(str(bubble or ""), zero) <= 0:
+        pay_src = paid_to_date if str(bubble or "") in approval_moved else payments
+        if not is_overridden and payments and pay_src.get(str(bubble or ""), zero) <= 0:
             continue
         # Not a solar or EV sale (add-ons, capacitor banks, cleaning...).
         if solar_ev is not None and not is_overridden and str(bubble or "") not in solar_ev:
@@ -7999,8 +8162,10 @@ def _data_page_rules_fingerprint():
             """SELECT (SELECT COUNT(*) FROM commission_rates) AS n,
                       (SELECT MAX(updated_at) FROM commission_rates) AS t,
                       (SELECT COUNT(*) FROM agent_roles) AS rn,
-                      (SELECT MAX(updated_at) FROM agent_roles) AS rt""").fetchone()
-    return tuple(str(row[k]) for k in ("n", "t", "rn", "rt"))
+                      (SELECT MAX(updated_at) FROM agent_roles) AS rt,
+                      (SELECT COUNT(*) FROM payout_approvals) AS pn,
+                      (SELECT MAX(approved_at) FROM payout_approvals) AS pt""").fetchone()
+    return tuple(str(row[k]) for k in ("n", "t", "rn", "rt", "pn", "pt"))
 
 
 def _sync_data_page_rules() -> None:
@@ -8024,8 +8189,12 @@ def _sync_data_page_rules() -> None:
         # it is rebuilt once to be safe.
         previous = _data_cache.get(_RULES_FP_KEY)
     if previous != current:
-        _log("[RULES SYNC] Data page rates or roles changed since the last check; rebuilding commissions.")
+        _log("[RULES SYNC] Data page rates, roles or payout approvals changed since the last check; rebuilding commissions.")
         _rates_module().reset_cache()
+        # Special Case approvals made on another server (Railway, the
+        # installed app) must move the invoice into that month's Advance /
+        # All Payouts here too, not only where the tick was made.
+        build_commission_pack.clear_payout_approvals()
         try:
             agent_names.reset_cache()
         except Exception:
@@ -9549,6 +9718,7 @@ def payout_approvals_api():
     finally:
         build_commission_pack.clear_payout_approvals()
         clear_commission_cache()
+        _note_rules_saved_here()
     return jsonify({"status": "success", "approved": approved, "invoices": invoices})
 
 
