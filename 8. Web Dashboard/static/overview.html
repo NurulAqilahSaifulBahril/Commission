@@ -3,11 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Overview — Finance Commission Dashboard</title>
+    <title>Sales Leaderboard — Finance Commission Dashboard</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/styles.css?v=20261021-greeting">
+    <link rel="stylesheet" href="/static/styles.css?v=20261204-phone-fit-2">
 </head>
 <body class="report-page">
     <div class="app-container">
@@ -31,7 +31,7 @@
                 <label class="group-label">Reporting Period</label>
                 <div class="select-wrapper">
                     <select id="monthSelect">
-                        <option value="0">All months (year to date)</option>
+                        <option value="0" selected>All months (year to date)</option>
                         <option value="1">January 2026</option>
                         <option value="2">February 2026</option>
                         <option value="3">March 2026</option>
@@ -39,7 +39,7 @@
                         <option value="5">May 2026</option>
                         <option value="6">June 2026</option>
                         <option value="7">July 2026</option>
-                        <option value="8" selected>August 2026</option>
+                        <option value="8">August 2026</option>
                         <option value="9">September 2026</option>
                         <option value="10">October 2026</option>
                         <option value="11">November 2026</option>
@@ -55,7 +55,7 @@
             <div class="sidebar-group">
                 <label class="group-label">Sales Section</label>
                 <ul class="nav-list">
-                    <li class="active"><span class="bullet"></span> Overview</li>
+                    <li class="active"><span class="bullet"></span> Sales Leaderboard</li>
                     <li class="nav-link-item"><a href="/sales-report"><span class="bullet"></span> Sales Report</a></li>
                 </ul>
             </div>
@@ -113,58 +113,135 @@
             </div>
         </aside>
 
-        <main class="main-content">
+        <main class="main-content overview-main">
             <header class="content-header">
                 <div class="header-title">
-                    <h2 class="section-title-header">Overview</h2>
-                    <h1 id="overviewPeriod">August 2026</h1>
-                    <p id="overviewSubHeader">Sales &amp; commission analysis — all agents</p>
+                    <!-- Title + period subtitle (user, 4 Dec 2026): "2026 Sales
+                         Leaderboard" replaces "Overview"; the period under it. -->
+                    <h1 id="overviewTitle" class="section-title-header">2026 Sales Leaderboard</h1>
+                    <p id="overviewPeriod">January – December 2026</p>
                 </div>
+                <!-- Sales Report / Commission Report links replaced by Export
+                     PDF (user, 4 Dec 2026): the leaderboard on screen as a PDF,
+                     for the chosen year and period. -->
                 <div class="header-actions">
-                    <a href="/sales-report" class="btn btn-secondary" style="text-decoration:none;">
-                        <span class="icon">📋</span> Sales Report
-                    </a>
-                    <a href="/report" class="btn btn-primary" style="text-decoration:none;">
-                        <span class="icon">📄</span> Commission Report
-                    </a>
+                    <button id="lbExportPdf" class="btn btn-primary" type="button"
+                            title="Download the Sales Leaderboard on screen as a PDF.">
+                        <span class="icon">📄</span> Export PDF
+                    </button>
                 </div>
             </header>
 
-            <!-- Two grids, not one wrapping grid: the money figures and the
-                 headcounts each need to sit on their own line whatever the
-                 window width, and an auto-fitting grid would reflow them
-                 together. -->
-            <section class="metrics-row" id="overviewCardsCounts"></section>
-            <section class="metrics-row" id="overviewCardsMoney"
-                     style="margin-top: 24px;"></section>
+            <!-- The four cards in one row, on the menu's dark colour. -->
+            <section class="metrics-row overview-money-row overview-cards-row" id="overviewCards"></section>
 
-            <section class="overview-grid">
-                <div class="card overview-panel">
-                    <div class="card-header"><h3>Commission by Type</h3></div>
-                    <div class="payout-bar" id="payoutBar"></div>
-                    <div class="payout-legend" id="payoutLegend"></div>
+            <!-- The leaderboard panels, 3 per row on a desktop (user, 4 Dec
+                 2026): Club + Producers Internal + Producers Outsource /
+                 Cases + Record + Direct / Top Rookie Internal + Top Rookie
+                 Outsource (half width each).
+                 One column on narrower screens. -->
+            <div class="lb-grid">
+            <!-- Million Dollar Producer Club (user, 4 Dec 2026): agents whose
+                 Sales Report Collected Payment reaches RM 1,000,000. -->
+            <section class="card overview-panel mdpc-panel">
+                <div class="card-header">
+                    <h3>Million Dollar Producer Club</h3>
+                    <span class="mdpc-rule" id="mdpcRule">Collected Payment ≥ RM 1,000,000</span>
                 </div>
-
-                <div class="card overview-panel">
-                    <div class="card-header"><h3>Top Performers</h3></div>
-                    <div class="top-performers" id="topPerformers"></div>
-                </div>
+                <div class="mdpc-list" id="mdpcList"></div>
             </section>
 
-            <!-- The same two shapes again, for sales rather than commission.
-                 Kept as their own row so both pairs can be read at once. -->
-            <section class="overview-grid" style="margin-top: 24px;">
-                <div class="card overview-panel">
-                    <div class="card-header"><h3>Sales by Type</h3></div>
-                    <div class="payout-bar" id="salesBar"></div>
-                    <div class="payout-legend" id="salesLegend"></div>
+            <!-- Top Producers (user, 4 Dec 2026): top 5 agents by the year's
+                 ANS (Sales Report ACC), a separate card each for Internal and
+                 Outsource agents. -->
+            <section class="card overview-panel tp-panel">
+                <div class="card-header">
+                    <h3>Top Producers <span class="tp-channel int">Internal</span></h3>
+                    <span class="mdpc-rule" id="tpIntRule">Top 5 by annual ANS</span>
                 </div>
-
-                <div class="card overview-panel">
-                    <div class="card-header"><h3>Top Sales Performers</h3></div>
-                    <div class="top-performers" id="topSalesPerformers"></div>
-                </div>
+                <div class="mdpc-list" id="tpIntList"></div>
             </section>
+
+            <section class="card overview-panel tp-panel">
+                <div class="card-header">
+                    <h3>Top Producers <span class="tp-channel out">Outsource</span></h3>
+                    <span class="mdpc-rule" id="tpOutRule">Top 5 by annual ANS</span>
+                </div>
+                <div class="mdpc-list" id="tpOutList"></div>
+            </section>
+
+            <!-- Top Number of Cases (user, 4 Dec 2026): top 5 agents by the
+                 year's cases (Sales Report ACC), Internal and Outsource together. -->
+            <section class="card overview-panel tp-panel">
+                <div class="card-header">
+                    <h3>Top Number of Cases</h3>
+                    <span class="mdpc-rule" id="tcRule">Top 5 by number of cases</span>
+                </div>
+                <div class="mdpc-list" id="tcList"></div>
+            </section>
+
+            <!-- Big Record Breaker (user, 4 Dec 2026): the 5 biggest single cases by ANS,
+                 all combined, 100% credit; one agent can hold several places. -->
+            <section class="card overview-panel tp-panel">
+                <div class="card-header">
+                    <h3>Big Record Breaker</h3>
+                    <span class="mdpc-rule" id="brRule">Highest single deal ANS</span>
+                </div>
+                <div class="mdpc-list" id="brList"></div>
+            </section>
+
+            <!-- Top Direct Group (user, 4 Dec 2026): Outsource leaders by
+                 their direct group's total ANS (own + direct Reports To). -->
+            <section class="card overview-panel tp-panel">
+                <div class="card-header">
+                    <h3>Top Direct Group</h3>
+                    <span class="mdpc-rule" id="dgRule">Outsource leader · by team total ANS</span>
+                </div>
+                <div class="mdpc-list" id="dgList"></div>
+            </section>
+
+            <!-- Top Rookie (user, 4 Dec 2026): agents whose first ever sale is
+                 on or after 1 Oct 2025, top 5 by the year's ANS; a separate
+                 card each for Internal and Outsource (user, same day). On a
+                 desktop the two share the last row, half width each. -->
+            <section class="card overview-panel tp-panel lb-wide lb-half">
+                <div class="card-header">
+                    <h3>Top Rookie <span class="tp-channel int">Internal</span></h3>
+                    <span class="mdpc-rule" id="trIntRule">Joined from 1 Oct 2025 · Top 5 by annual ANS</span>
+                </div>
+                <div class="mdpc-list" id="trIntList"></div>
+            </section>
+
+            <section class="card overview-panel tp-panel lb-wide lb-half">
+                <div class="card-header">
+                    <h3>Top Rookie <span class="tp-channel out">Outsource</span></h3>
+                    <span class="mdpc-rule" id="trOutRule">Joined from 1 Oct 2025 · Top 5 by annual ANS</span>
+                </div>
+                <div class="mdpc-list" id="trOutList"></div>
+            </section>
+
+            <!-- Top Performers removed 4 Dec 2026 (user). -->
+            </div>
+
+            <!-- Full ranking (user, 4 Dec 2026): every Internal and every
+                 Outsource agent with ANS in the period, ranked by annual ANS
+                 like Top Producers. Side by side on a desktop. -->
+            <div class="lb-rank-grid">
+                <section class="card overview-panel tp-panel">
+                    <div class="card-header">
+                        <h3>Internal Sales Agent Full Ranking</h3>
+                        <span class="mdpc-rule" id="frIntRule">Ranked by annual ANS</span>
+                    </div>
+                    <div class="mdpc-list fr-list" id="frIntList"></div>
+                </section>
+                <section class="card overview-panel tp-panel">
+                    <div class="card-header">
+                        <h3>Outsource Sales Agent Full Ranking</h3>
+                        <span class="mdpc-rule" id="frOutRule">Ranked by annual ANS</span>
+                    </div>
+                    <div class="mdpc-list fr-list" id="frOutList"></div>
+                </section>
+            </div>
 
             <div id="overviewLoader" class="loader-overlay hidden" style="position:relative; min-height:160px;">
                 <div class="spinner"></div>
@@ -172,13 +249,13 @@
             </div>
             <div id="overviewEmpty" class="empty-state hidden">
                 <div class="empty-icon">📊</div>
-                <h4>Overview not ready yet</h4>
+                <h4>Sales Leaderboard not ready yet</h4>
                 <p id="overviewEmptyMsg">Commission data is still being prepared. Refresh shortly.</p>
             </div>
         </main>
     </div>
 
-    <script src="/static/overview.js?v=20260910-salesboxes"></script>
+    <script src="/static/overview.js?v=20261204-calc-tips"></script>
     <script src="/static/updater.js?v=20260923-adminonly"></script>
     <script src="/static/sidebar_toggle.js?v=20261014-2"></script>
     <script src="/static/greeting.js?v=20261028-pages"></script>

@@ -28,7 +28,7 @@ def hash_password(password: str) -> str:
 # names a narrower set. A page left out is hidden from the menu and refused by
 # the server, its data too.
 PAGES = (
-    ("overview", "Overview", "/"),
+    ("overview", "Sales Leaderboard", "/"),
     ("sales_report", "Sales Report", "/sales-report"),
     ("basic_nfp", "Basic & Net Floor Price Commission", "/report?section=basic_nfp"),
     ("anp", "ANP Commission", "/report?section=anp"),

@@ -3804,3 +3804,737 @@ body {
     padding: 6px 6px !important;
     position: static !important;
 }
+
+/* Overview page (2026-12-04). The gaps between the card rows and the two
+   panel rows used to be inline styles; they live here so the phone layout
+   below can tighten them. */
+.overview-grid-2 {
+    margin-top: 24px;
+}
+
+/* Overview on a phone: smaller everything, and the cards stay side by side
+   (two cards across in each row) instead of stacking one
+   per line. */
+@media (max-width: 600px) {
+    .overview-main {
+        padding: 14px 12px;
+        gap: 12px;
+    }
+
+    .overview-main .content-header {
+        flex-wrap: wrap;
+        gap: 8px;
+        padding-left: 26px; /* clear of the menu button */
+    }
+
+    .overview-main .section-title-header {
+        font-size: 18px;
+    }
+
+    .overview-main .header-title h1 {
+        font-size: 18px;
+        margin-bottom: 2px;
+    }
+
+    .overview-main .header-title p {
+        font-size: 11.5px;
+    }
+
+    .overview-main .header-actions {
+        gap: 6px;
+    }
+
+    .overview-main .header-actions .btn {
+        padding: 6px 10px;
+        font-size: 12px;
+        gap: 4px;
+    }
+
+    .overview-main .metrics-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+    }
+
+    .overview-grid-2 {
+        margin-top: 0;
+    }
+
+    .overview-main .metrics-row > .metric-card {
+        min-height: 0;
+        padding: 10px 8px;
+        border-radius: 10px;
+        gap: 0;
+    }
+
+    .overview-main .metric-card:hover {
+        transform: none;
+    }
+
+    .overview-main .metric-details {
+        min-width: 0;
+    }
+
+    .overview-main .metric-details .metric-label {
+        font-size: 10.5px;
+        line-height: 1.25;
+        margin-bottom: 3px;
+    }
+
+    .overview-main .metric-details .metric-value {
+        font-size: 15px;
+        line-height: 1.2;
+        word-break: break-word;
+    }
+
+    .overview-main .metric-delta {
+        font-size: 9.5px;
+        line-height: 1.25;
+        margin-top: 3px;
+    }
+
+    .overview-main .overview-grid {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 12px;
+    }
+
+    .overview-main .overview-panel {
+        padding: 12px 0 10px;
+    }
+
+    .overview-main .overview-panel .card-header {
+        padding: 0 12px;
+        margin-bottom: 10px;
+    }
+
+    .overview-main .overview-panel .card-header h3 {
+        font-size: 14px;
+    }
+
+    .overview-main .payout-bar {
+        height: 9px;
+        margin: 0 12px 10px;
+    }
+
+    .overview-main .payout-legend,
+    .overview-main .top-performers {
+        padding: 0 12px;
+    }
+
+    .overview-main .payout-legend-row,
+    .overview-main .top-row {
+        font-size: 12px;
+        gap: 6px;
+        padding: 5px 0;
+    }
+
+    .overview-main .payout-pct {
+        font-size: 11px;
+        min-width: 38px;
+    }
+
+    .overview-main .payout-amt {
+        min-width: 0;
+    }
+
+    .overview-main .rank-badge {
+        font-size: 10.5px;
+        min-width: 26px;
+    }
+}
+
+/* Overview leaderboards split into Internal and Outsource agents (2026-12-04). */
+.top-channel:first-child {
+    margin-top: 8px;
+}
+
+.top-channel + .top-channel {
+    margin-top: 14px;
+}
+
+.top-channel-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    padding-bottom: 4px;
+    border-bottom: 2px solid currentColor;
+}
+
+.top-channel-title.int {
+    color: #0B6350;
+}
+
+.top-channel-title.out {
+    color: #B54A1D;
+}
+
+.top-empty {
+    color: var(--text-muted);
+}
+
+@media (max-width: 600px) {
+    .overview-main .top-channel + .top-channel {
+        margin-top: 10px;
+    }
+
+    .overview-main .top-channel-title {
+        font-size: 10.5px;
+    }
+}
+
+/* Overview money row (Total Sales, Total Collected Payment) on the same dark background as the left menu panel (user,
+   2026-12-04). */
+.overview-money-row > .metric-card {
+    background-color: var(--sidebar-bg);
+    border-color: var(--sidebar-bg);
+}
+
+.overview-money-row .metric-details .metric-label {
+    color: #cbd5e1;
+}
+
+.overview-money-row .metric-details .metric-value {
+    color: #ffffff;
+}
+
+.overview-money-row .metric-delta.up {
+    color: #4ade80;
+}
+
+.overview-money-row .metric-delta.down {
+    color: #f87171;
+}
+
+.overview-money-row .metric-delta.flat {
+    color: #94a3b8;
+}
+
+/* Overview: Top Performers is the only panel left (2026-12-04), so it spans
+   the page with Internal and Outsource side by side; stacked on a phone. */
+.overview-grid.overview-grid-single {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.top-performers-split {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 32px;
+}
+
+.top-performers-split .top-channel + .top-channel {
+    margin-top: 8px;
+}
+
+@media (max-width: 600px) {
+    .top-performers-split {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .overview-main .top-performers-split .top-channel + .top-channel {
+        margin-top: 10px;
+    }
+}
+
+/* Overview: the four cards in one row (2026-12-04), on a phone too. */
+.overview-main .metrics-row.overview-cards-row {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+@media (max-width: 600px) {
+    .overview-main .metrics-row.overview-cards-row {
+        gap: 6px;
+    }
+
+    .overview-main .overview-cards-row > .metric-card {
+        padding: 9px 6px;
+    }
+
+    .overview-main .overview-cards-row .metric-details .metric-label {
+        font-size: 9.5px;
+    }
+
+    .overview-main .overview-cards-row .metric-details .metric-value {
+        font-size: 14px;
+    }
+
+    .overview-main .overview-cards-row .metric-delta {
+        font-size: 8.5px;
+    }
+}
+
+/* Million Dollar Producer Club panel on the Overview (2026-12-04). */
+.mdpc-panel {
+    border-top: 3px solid #d4a017;
+}
+
+.mdpc-panel .card-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+}
+
+.mdpc-rule {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-muted);
+}
+
+.mdpc-list {
+    padding: 0 24px;
+    margin-top: 8px;
+}
+
+.mdpc-star {
+    color: #d4a017;
+    font-size: 14px;
+}
+
+.mdpc-row .top-amt {
+    font-weight: 700;
+}
+
+@media (max-width: 600px) {
+    .overview-main .mdpc-list {
+        padding: 0 12px;
+    }
+
+    .overview-main .mdpc-rule {
+        font-size: 10.5px;
+    }
+}
+
+/* Top Performers rank numbers in circles: the left menu's dark colour, with
+   no. 1 in dark yellow (user, 2026-12-04). */
+.top-rank.rank-circle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background-color: var(--sidebar-bg);
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+}
+
+.top-rank.rank-circle.rank-first {
+    background-color: #b8860b;
+}
+
+@media (max-width: 600px) {
+    .overview-main .top-rank.rank-circle {
+        width: 19px;
+        height: 19px;
+        font-size: 10px;
+    }
+}
+
+/* Top Producers panel on the Overview (2026-12-04). */
+.tp-panel .card-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+}
+
+.tp-cases {
+    color: var(--text-muted);
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.tp-ans {
+    font-weight: 700;
+}
+
+@media (max-width: 600px) {
+    .overview-main .tp-cases {
+        font-size: 10.5px;
+    }
+}
+
+/* Top Rookie: the "since" date drops on a phone to keep the row on one line. */
+@media (max-width: 600px) {
+    .overview-main .tr-since {
+        display: none;
+    }
+}
+
+/* Big Record Breaker: the deal (customer, month) under the agent's name. */
+.br-name {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.br-deal {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+    .overview-main .br-deal {
+        font-size: 10px;
+    }
+}
+
+/* Sales Leaderboard panels: 3 per row on a desktop (user, 2026-12-04). The
+   two-list panels (Top Producers, Top Performers) span two columns. */
+.lb-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+    align-items: stretch;
+}
+
+.lb-grid > .overview-panel {
+    min-width: 0;
+}
+
+@media (min-width: 1200px) {
+    .lb-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .lb-grid > .lb-wide {
+        grid-column: span 2;
+    }
+
+    /* A one-column panel is about a third of the page: tighter insets and
+       type, and Top Rookie's "since" date gives way to keep a row on one line. */
+    .lb-grid > .overview-panel:not(.lb-wide) {
+        padding: 18px 16px 14px;
+    }
+
+    .lb-grid > .overview-panel:not(.lb-wide) .card-header {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+
+    .lb-grid > .overview-panel:not(.lb-wide) .mdpc-list {
+        padding: 0;
+    }
+
+    .lb-grid > .overview-panel:not(.lb-wide) .top-row {
+        font-size: 12.5px;
+        gap: 6px;
+    }
+
+    .lb-grid > .overview-panel:not(.lb-wide) .tp-cases {
+        font-size: 11px;
+    }
+
+    .lb-grid > .overview-panel:not(.lb-wide) .tr-since {
+        display: none;
+    }
+}
+
+@media (max-width: 600px) {
+    .overview-main .lb-grid {
+        gap: 12px;
+    }
+}
+
+/* In the 3-per-row layout a full agent name wraps to a second line instead of
+   being cut off; the customer / "Own RM" sub-line keeps its ellipsis (full
+   text on hover). */
+@media (min-width: 1200px) {
+    .lb-grid .top-name {
+        white-space: normal;
+        overflow-wrap: anywhere;
+        line-height: 1.3;
+        min-width: 0;
+    }
+
+    .lb-grid .top-row {
+        align-items: center;
+    }
+
+    .lb-grid .top-amt,
+    .lb-grid .tp-cases,
+    .lb-grid .top-tag {
+        flex-shrink: 0;
+        white-space: nowrap;
+    }
+}
+
+/* Left-panel dropdown lists (Reporting Period, Year): the open list has a
+   white background, so the options use the left panel's navy text instead of
+   the near-white text of the closed box (user, 2026-12-04). */
+.select-wrapper select option {
+    color: var(--sidebar-bg);
+    background-color: #ffffff;
+}
+
+/* Top Rookie and Top Performers take a full row each in the 3-per-row layout
+   (user, 2026-12-04: Top Rookie split Internal / Outsource). */
+@media (min-width: 1200px) {
+    .lb-grid > .lb-full {
+        grid-column: 1 / -1;
+    }
+}
+
+/* Top Producers Internal / Outsource cards: channel word in the title, in the
+   channel colours used by the Internal / Outsource list headings. */
+.tp-channel {
+    font-size: 0.8em;
+    font-weight: 700;
+    margin-left: 4px;
+}
+
+.tp-channel.int { color: #0B6350; }
+.tp-channel.out { color: #B54A1D; }
+
+/* Internal / Outsource Sales Agent Full Ranking (user, 2026-12-04): two cards
+   under the leaderboard, side by side on a wide screen, stacked otherwise. */
+.lb-rank-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+    margin-top: 24px;
+    align-items: start;
+}
+
+@media (min-width: 1000px) {
+    .lb-rank-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+.lb-rank-grid .top-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-width: 0;
+}
+
+.fr-list .tp-cases {
+    width: 44px;
+    text-align: right;
+    flex-shrink: 0;
+}
+
+.fr-list .tp-ans {
+    min-width: 120px;
+    text-align: right;
+    flex-shrink: 0;
+}
+
+.fr-list .fr-head {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    border-bottom: 1px solid var(--border-color, #e5e7eb);
+}
+
+.fr-list .fr-head .top-amt,
+.fr-list .fr-head .tp-cases {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-muted);
+}
+
+.fr-rank-h {
+    width: 22px;
+    text-align: center;
+    flex-shrink: 0;
+}
+
+@media (max-width: 600px) {
+    .overview-main .lb-rank-grid {
+        gap: 12px;
+        margin-top: 12px;
+    }
+
+    .fr-list .tp-ans {
+        min-width: 0;
+    }
+}
+
+/* Desktop leaderboard on a 6-track grid (user, 2026-12-04: Top Rookie split
+   into Internal / Outsource cards): ordinary cards take 2 tracks (3 per row),
+   the two Top Rookie cards take 3 each and share the last row. */
+@media (min-width: 1200px) {
+    .lb-grid {
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+
+    .lb-grid > .overview-panel {
+        grid-column: span 2;
+    }
+
+    .lb-grid > .lb-half {
+        grid-column: span 3;
+    }
+}
+
+/* Full Ranking column header on the left panel's navy (user, 2026-12-04),
+   white text. Rows get the same side padding so the columns stay aligned. */
+.fr-list .top-row {
+    padding-left: 10px;
+    padding-right: 10px;
+}
+
+.fr-list .fr-head {
+    background-color: var(--sidebar-bg);
+    border-bottom: none;
+    border-radius: 6px;
+    padding-top: 9px;
+    padding-bottom: 9px;
+    margin-bottom: 2px;
+}
+
+.fr-list .fr-head,
+.fr-list .fr-head .top-name,
+.fr-list .fr-head .tp-cases,
+.fr-list .fr-head .top-amt,
+.fr-list .fr-head .fr-rank-h {
+    color: #ffffff;
+}
+
+/* "How it is calculated" hover boxes on the Sales Leaderboard cards (user,
+   2026-12-04). The box opens above a panel, so it never hides the rows you
+   are reading, and below the four top cards. Navy, like the left panel. */
+.has-calc {
+    position: relative;
+}
+
+.has-calc .calc-i {
+    font-size: 0.72em;
+    font-weight: 600;
+    color: var(--text-muted);
+    cursor: help;
+    vertical-align: 1px;
+}
+
+.overview-money-row .has-calc .calc-i {
+    color: rgba(255, 255, 255, 0.6);
+}
+
+.calc-tip {
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: calc(100% + 8px);
+    z-index: 40;
+    background-color: var(--sidebar-bg);
+    color: #e2e8f0;
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 1.5;
+    text-align: left;
+    padding: 10px 12px;
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(15, 25, 34, 0.28);
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(4px);
+    transition: opacity 0.15s ease, transform 0.15s ease, visibility 0.15s;
+    pointer-events: none;
+}
+
+.calc-tip b {
+    display: block;
+    color: #ffffff;
+    font-weight: 700;
+    margin-bottom: 3px;
+}
+
+.metric-card .calc-tip {
+    bottom: auto;
+    top: calc(100% + 8px);
+    transform: translateY(-4px);
+    min-width: 220px;
+}
+
+.has-calc:hover > .calc-tip,
+.has-calc:focus-within > .calc-tip {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0);
+}
+
+.has-calc:hover {
+    z-index: 30;
+}
+
+/* Phone: every piece of text fits its box, nothing runs off the screen
+   (user, 2026-12-04). Long names and customer lines wrap instead of being
+   cut off with "…"; the four top cards keep their value on one line; the
+   top cards' hover boxes span the whole row so they stay on screen. */
+@media (max-width: 600px) {
+    .overview-main .top-name,
+    .overview-main .br-deal {
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+        overflow-wrap: anywhere;
+        min-width: 0;
+    }
+
+    .overview-main .br-deal {
+        display: block;
+        line-height: 1.3;
+    }
+
+    .overview-main .top-amt,
+    .overview-main .tp-cases,
+    .overview-main .top-tag {
+        flex-shrink: 0;
+        white-space: nowrap;
+    }
+
+    .overview-main .overview-money-row {
+        position: relative;
+    }
+
+    .overview-main .overview-money-row > .metric-card {
+        position: static;
+        min-width: 0;
+        overflow: hidden;
+    }
+
+    .overview-main .overview-money-row .metric-details {
+        min-width: 0;
+    }
+
+    .overview-main .overview-money-row .metric-value {
+        white-space: nowrap;
+        font-size: clamp(12px, 3.6vw, 16px);
+        letter-spacing: -0.01em;
+    }
+
+    .overview-main .overview-money-row .metric-label {
+        overflow-wrap: anywhere;
+    }
+
+    .overview-main .overview-money-row .metric-card .calc-tip {
+        left: 0;
+        right: 0;
+        min-width: 0;
+        top: calc(100% + 6px);
+    }
+
+    .overview-main .calc-tip {
+        left: 6px;
+        right: 6px;
+    }
+}
+
+/* Narrow phones: the top cards' values shrink with the screen (up to the
+   usual 14px) so "RM 42.96m" stays inside its box at 320px. */
+@media (max-width: 600px) {
+    .overview-main .overview-cards-row .metric-details .metric-value {
+        font-size: clamp(11px, 3.7vw, 14px);
+    }
+}

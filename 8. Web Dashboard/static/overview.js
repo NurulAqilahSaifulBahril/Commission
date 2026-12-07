@@ -4,29 +4,11 @@
     const MONTH_NAMES = ["January", "February", "March", "April", "May", "June",
         "July", "August", "September", "October", "November", "December"];
 
-    // Same ramp the PDF's Payout by Type page uses, so the two read as one
-    // report rather than two different-looking views of the same figures.
-    const TYPE_COLORS = {
-        basic: "#0E7C66",
-        nfp: "#1B9A81",
-        anp: "#33B79B",
-        other: "#5CCEB4",
-    };
-
-    // Deliberately not the greens above: this bar splits sales by who sold it,
-    // not commission by scheme, and sharing a palette would invite reading one
-    // as a subdivision of the other.
-    const CHANNEL_COLORS = {
-        internal: "#2563EB",
-        outsource: "#7C9CF5",
-    };
-
-    const state = { year: "2026", month: "8" };
+    const state = { year: "2026", month: "0" };
 
     const yearSelect = document.getElementById("yearSelect");
     const monthSelect = document.getElementById("monthSelect");
-    const moneyRow = document.getElementById("overviewCardsMoney");
-    const countsRow = document.getElementById("overviewCardsCounts");
+    const cardsRow = document.getElementById("overviewCards");
     const loader = document.getElementById("overviewLoader");
     const emptyView = document.getElementById("overviewEmpty");
 
@@ -79,143 +61,321 @@
         };
     }
 
+    /** How each figure is worked out, shown when the card is hovered (user,
+     *  4 Dec 2026). Keyed by the stat card's label, or by the id of the list
+     *  inside a leaderboard panel. Plain wording, kept in step with app.py. */
+    const SR_PERIOD = "January to the month picked in the menu (All months = to the latest month)";
+    const ANS_NOTE = "ANS is the Sales Report's sales figure: the Original Price when the invoice is fully paid, otherwise the invoice total including EPP; each case falls in the month it was paid.";
+    const CALC_TIPS = {
+        "Total Agents":
+            "<b>Total Agents</b>Internal and Outsource agents with a line in the Commission Report for the period. An agent who sells in several months is counted once.",
+        "Total Customers/ Invoices":
+            "<b>Total Customers/ Invoices</b>Distinct agent + customer pairs in the Commission Report for the period, Internal and Outsource together. Each customer is counted once per agent, however many months they appear in.",
+        "Total Sales":
+            "<b>Total Sales</b>Sum of every agent's sales value in the Commission Report for the period, Internal and Outsource together. Shown in millions (m) or thousands (k).",
+        "Total Collected Payment":
+            "<b>Total Collected Payment</b>Every payment received in the period, by payment date (Malaysia time), on any invoice that is not deleted, whatever year the invoice is from.",
+        mdpcList:
+            `<b>Million Dollar Producer Club</b>Agents whose Sales Report Collected Payment reaches RM 1,000,000. Collected Payment = cash received on the year's invoices, ${SR_PERIOD}. Biggest first.`,
+        tpIntList:
+            `<b>Top Producers · Internal</b>Internal agents ranked by Sales Report ACC ANS (the TOTAL column), ${SR_PERIOD}. Top 5. Cases = Sales Report ACC number of cases. ${ANS_NOTE}`,
+        tpOutList:
+            `<b>Top Producers · Outsource</b>Outsource agents ranked by Sales Report ACC ANS (the TOTAL column), ${SR_PERIOD}. Top 5. Cases = Sales Report ACC number of cases. ${ANS_NOTE}`,
+        tcList:
+            `<b>Top Number of Cases</b>Agents ranked by Sales Report ACC number of cases, ${SR_PERIOD}. Internal and Outsource together; ANS breaks a tie. Top 5.`,
+        brList:
+            `<b>Big Record Breaker</b>The 5 biggest single cases by ANS, ${SR_PERIOD}. Internal and Outsource, residential and commercial together, so one agent can hold several places. A shared case counts in full (100%) for every agent on it and is listed once with all their names.`,
+        dgList:
+            `<b>Top Direct Group</b>Outsource leaders with at least one direct report on the Data page (Agent Roles "Reports To"). Team total = the leader's own ACC ANS + each direct report's ANS for the months that link was in force. Direct reports only, no deeper levels. ${SR_PERIOD}. Hover a row for the members.`,
+        trIntList:
+            `<b>Top Rookie · Internal</b>Rookie = first ever invoice on or after 1 Oct 2025 (all spellings of the agent's name combined). Internal rookies ranked by Sales Report ACC ANS, ${SR_PERIOD}. Top 5.`,
+        trOutList:
+            `<b>Top Rookie · Outsource</b>Rookie = first ever invoice on or after 1 Oct 2025 (all spellings of the agent's name combined). Outsource rookies ranked by Sales Report ACC ANS, ${SR_PERIOD}. Top 5.`,
+        frIntList:
+            `<b>Internal Sales Agent Full Ranking</b>Every Internal agent with ANS in the period, ranked by Sales Report ACC ANS, ${SR_PERIOD}. No cut-off. Cases = Sales Report ACC number of cases.`,
+        frOutList:
+            `<b>Outsource Sales Agent Full Ranking</b>Every Outsource agent with ANS in the period, ranked by Sales Report ACC ANS, ${SR_PERIOD}. No cut-off. Cases = Sales Report ACC number of cases.`,
+    };
+
+    /** Puts each panel's explanation in a hover box and an ⓘ beside its title. */
+    function attachPanelTips() {
+        Object.keys(CALC_TIPS).forEach(id => {
+            const list = document.getElementById(id);
+            const panel = list && list.closest("section.card");
+            if (!panel || panel.querySelector(":scope > .calc-tip")) return;
+            panel.classList.add("has-calc");
+            const tip = document.createElement("div");
+            tip.className = "calc-tip";
+            tip.setAttribute("role", "tooltip");
+            tip.innerHTML = CALC_TIPS[id];
+            panel.appendChild(tip);
+            const h3 = panel.querySelector("h3");
+            if (h3 && !h3.querySelector(".calc-i")) {
+                h3.insertAdjacentHTML("beforeend", ' <span class="calc-i" aria-hidden="true">ⓘ</span>');
+            }
+        });
+    }
+
     function makeCard(label, value, delta) {
         const deltaHtml = delta
             ? `<span class="metric-delta ${delta.cls}">${escapeHtml(delta.text)}</span>`
             : "";
-        return `<div class="card metric-card">
+        const calc = CALC_TIPS[label];
+        return `<div class="card metric-card${calc ? " has-calc" : ""}">
             <div class="metric-details">
-                <span class="metric-label">${escapeHtml(label)}</span>
+                <span class="metric-label">${escapeHtml(label)}${calc ? ' <span class="calc-i" aria-hidden="true">ⓘ</span>' : ""}</span>
                 <span class="metric-value">${escapeHtml(value)}</span>
                 ${deltaHtml}
             </div>
+            ${calc ? `<div class="calc-tip" role="tooltip">${calc}</div>` : ""}
         </div>`;
     }
 
     function renderCards(totals, prev) {
         const p = prev || {};
-        // Two rows, deliberately. The three headcounts lead, then the four
-        // ringgit figures, so the eye is not jumping between people and money
-        // along one line. Each row keeps its own grid so they never reflow
-        // into each other at an awkward width.
-        moneyRow.innerHTML = [
-            makeCard("Total Sales", fmtCompact(totals.sales), deltaText(totals.sales, prev ? p.sales : null)),
-            makeCard("Total Commission", fmtRM(totals.total), deltaText(totals.total, prev ? p.total : null)),
-            makeCard("Total Other Commission", fmtRM(totals.other_commission),
-                deltaText(totals.other_commission, prev ? p.other_commission : null)),
-            makeCard("Total Referral Fee", fmtRM(totals.referral_fee),
-                deltaText(totals.referral_fee, prev ? p.referral_fee : null)),
-        ].join("");
-        countsRow.innerHTML = [
+        // One row of four, all on the dark menu colour (user, 4 Dec 2026).
+        // Total Commission, Total Other Commission, Total Referral and Total
+        // Referral Fee were removed and Total Collected Payment added the
+        // same day.
+        cardsRow.innerHTML = [
             makeCard("Total Agents", String(totals.agents ?? 0),
                 deltaText(totals.agents, prev ? p.agents : null, "count")),
             makeCard("Total Customers/ Invoices", String(totals.customers ?? 0),
                 deltaText(totals.customers, prev ? p.customers : null, "count")),
-            // Distinct referrers, counted once each however many cases they
-            // brought, so it reads beside the other two headcounts.
-            makeCard("Total Referral", String(totals.referrals ?? 0),
-                deltaText(totals.referrals, prev ? p.referrals : null, "count")),
+            makeCard("Total Sales", fmtCompact(totals.sales), deltaText(totals.sales, prev ? p.sales : null)),
+            // Cash received in the period (payment date), any invoice.
+            makeCard("Total Collected Payment",
+                totals.collected == null ? "-" : fmtCompact(totals.collected),
+                totals.collected == null ? null
+                    : deltaText(totals.collected, prev && p.collected != null ? p.collected : null)),
         ].join("");
     }
 
-    function renderPayoutByType(totals) {
-        const segments = [
-            { key: "basic", label: "Basic Commission", value: Number(totals.basic) || 0 },
-            { key: "nfp", label: "Net Floor Price", value: Number(totals.nfp) || 0 },
-            { key: "anp", label: "ANP Commission", value: Number(totals.anp) || 0 },
-            { key: "other", label: "Other Commission", value: Number(totals.other_commission) || 0 },
-        ];
-        const sum = segments.reduce((a, s) => a + s.value, 0);
-        const bar = document.getElementById("payoutBar");
-        const legend = document.getElementById("payoutLegend");
-
-        if (!sum) {
-            bar.innerHTML = `<div class="payout-seg" style="width:100%; background:var(--border-color);"></div>`;
-            legend.innerHTML = `<div class="payout-legend-row"><span>No commission this period</span></div>`;
-            return;
-        }
-
-        bar.innerHTML = segments.filter(s => s.value > 0).map(s =>
-            `<div class="payout-seg" title="${escapeHtml(s.label)}"
-                  style="width:${(s.value / sum * 100).toFixed(2)}%; background:${TYPE_COLORS[s.key]};"></div>`
-        ).join("");
-
-        legend.innerHTML = segments.map(s => `
-            <div class="payout-legend-row">
-                <span class="payout-dot" style="background:${TYPE_COLORS[s.key]}"></span>
-                <span class="payout-name">${escapeHtml(s.label)}</span>
-                <span class="payout-pct">${sum ? (s.value / sum * 100).toFixed(1) : "0.0"}%</span>
-                <strong class="payout-amt">${fmtRM(s.value)}</strong>
-            </div>`).join("");
+    /** "OLIVIER KOH CONG LEE" -> "Olivier Koh Cong Lee": the Sales Report
+     *  keeps full names in capitals; the Overview reads in mixed case. */
+    function titleCase(name) {
+        return String(name || "").toLowerCase().replace(/(^|[\s/(-])([a-z])/g,
+            (m, sep, ch) => sep + ch.toUpperCase());
     }
 
-    /** "+3" / "−2" / "NEW" against last month's position in the same combined
-     *  Internal+Outsource leaderboard. Mirrors _rank_changes() server side. */
-    function rankBadge(code) {
-        const raw = String(code || "flat");
-        if (raw === "new") return `<span class="rank-badge new">NEW</span>`;
-        if (raw.startsWith("up:")) return `<span class="rank-badge up">+${escapeHtml(raw.split(":")[1])}</span>`;
-        if (raw.startsWith("down:")) return `<span class="rank-badge down">−${escapeHtml(raw.split(":")[1])}</span>`;
-        return `<span class="rank-badge flat">—</span>`;
-    }
-
-    /** Both leaderboards share this: the only differences are which figure
-     *  is ranked and what to say when there is nothing to rank. */
-    function renderLeaderboard(boxId, rows, field, emptyText) {
-        const box = document.getElementById(boxId);
+    /** Million Dollar Producer Club: every agent whose Sales Report Collected
+     *  Payment (Jan to the chosen month) reaches the bar. */
+    function renderMillionClub(members, bar, periodText) {
+        const box = document.getElementById("mdpcList");
+        const rule = document.getElementById("mdpcRule");
         if (!box) return;
-        if (!rows || !rows.length) {
-            box.innerHTML = `<div class="top-row"><span>${escapeHtml(emptyText)}</span></div>`;
+        const barText = fmtRM(bar || 1000000).replace(/\.00$/, "");
+        if (rule) rule.textContent = `Collected Payment ≥ ${barText} · ${periodText}`;
+        if (members == null) {
+            box.innerHTML = `<div class="top-row"><span class="top-empty">Sales Report data is still being prepared.</span></div>`;
             return;
         }
-        box.innerHTML = rows.map((r, i) => `
+        if (!members.length) {
+            box.innerHTML = `<div class="top-row"><span class="top-empty">No agent has reached ${escapeHtml(barText)} collected yet.</span></div>`;
+            return;
+        }
+        box.innerHTML = members.map((m, i) => {
+            const internal = String(m.channel).toLowerCase() === "internal";
+            return `
+            <div class="top-row mdpc-row">
+                <span class="top-rank rank-circle${i === 0 ? " rank-first" : ""}">${i + 1}</span>
+                <span class="top-tag ${internal ? "int" : "out"}">${internal ? "INT" : "OUT"}</span>
+                <span class="top-name">${escapeHtml(titleCase(m.agent))}</span>
+                <span class="top-amt">${fmtRM(m.collected)}</span>
+            </div>`;
+        }).join("");
+    }
+
+    /** Top Producers: the top 5 agents by the year's ANS (Sales Report ACC
+     *  ANS), Internal and Outsource ranked together. */
+    function renderTopProducers(data, periodText) {
+        // A separate card each for Internal and Outsource agents (user,
+        // 4 Dec 2026), each ranked within its own channel.
+        const fill = (listId, ruleId, label, rows) => {
+            const box = document.getElementById(listId);
+            const rule = document.getElementById(ruleId);
+            if (!box) return;
+            if (rule) rule.textContent = `Top 5 ${label} agents by annual ANS · ${periodText}`;
+            if (data == null) {
+                box.innerHTML = `<div class="top-row"><span class="top-empty">Sales Report data is still being prepared.</span></div>`;
+                return;
+            }
+            box.innerHTML = (rows && rows.length)
+                ? rows.map((r, i) => `
+                <div class="top-row">
+                    <span class="top-rank rank-circle${i === 0 ? " rank-first" : ""}">${i + 1}</span>
+                    <span class="top-name">${escapeHtml(titleCase(r.agent))}</span>
+                    <span class="tp-cases">${r.cases} ${r.cases === 1 ? "case" : "cases"}</span>
+                    <span class="top-amt tp-ans">${fmtRM(r.ans)}</span>
+                </div>`).join("")
+                : `<div class="top-row"><span class="top-empty">No ${label} sales this year yet.</span></div>`;
+        };
+        fill("tpIntList", "tpIntRule", "Internal", data && data.internal);
+        fill("tpOutList", "tpOutRule", "Outsource", data && data.outsource);
+    }
+
+    /** Top Number of Cases: the top 5 agents by the year's case count (Sales
+     *  Report ACC), Internal and Outsource together; ANS shown alongside. */
+    function renderTopCases(rows, periodText) {
+        const box = document.getElementById("tcList");
+        const rule = document.getElementById("tcRule");
+        if (!box) return;
+        if (rule) rule.textContent = `Top 5 by number of cases · ${periodText}`;
+        if (rows == null) {
+            box.innerHTML = `<div class="top-row"><span class="top-empty">Sales Report data is still being prepared.</span></div>`;
+            return;
+        }
+        if (!rows.length) {
+            box.innerHTML = `<div class="top-row"><span class="top-empty">No cases this year yet.</span></div>`;
+            return;
+        }
+        box.innerHTML = rows.map((r, i) => {
+            const internal = String(r.channel).toLowerCase() === "internal";
+            return `
             <div class="top-row">
-                <span class="top-rank">${String(i + 1).padStart(2, "0")}</span>
-                <span class="top-tag ${r.type === "Internal" ? "int" : "out"}">${r.type === "Internal" ? "INT" : "OUT"}</span>
-                <span class="top-name">${escapeHtml(r.agent)}</span>
-                <span class="top-amt">${fmtRM(r[field])}</span>
-                ${rankBadge(r.rank_change)}
-            </div>`).join("");
+                <span class="top-rank rank-circle${i === 0 ? " rank-first" : ""}">${i + 1}</span>
+                <span class="top-tag ${internal ? "int" : "out"}">${internal ? "INT" : "OUT"}</span>
+                <span class="top-name">${escapeHtml(titleCase(r.agent))}</span>
+                <span class="tp-cases">${fmtRM(r.ans)}</span>
+                <span class="top-amt tp-ans">${r.cases} ${r.cases === 1 ? "case" : "cases"}</span>
+            </div>`;
+        }).join("");
     }
 
-    function renderTopPerformers(rows) {
-        renderLeaderboard("topPerformers", rows, "total",
-            "No agents with commission this period.");
-    }
-
-    function renderTopSales(rows) {
-        renderLeaderboard("topSalesPerformers", rows, "sales",
-            "No agents with sales this period.");
-    }
-
-    /** Sales split by who sold it. Same shape as Commission by Type so the two
-     *  read as a pair, but only two segments. */
-    function renderSalesByType(byType) {
-        const segments = [
-            { key: "internal", label: "Internal", value: Number((byType || {}).internal) || 0 },
-            { key: "outsource", label: "Outsource", value: Number((byType || {}).outsource) || 0 },
-        ];
-        const sum = segments.reduce((a, x) => a + x.value, 0);
-        const bar = document.getElementById("salesBar");
-        const legend = document.getElementById("salesLegend");
-        if (!bar || !legend) return;
-
-        if (!sum) {
-            bar.innerHTML = `<div class="payout-seg" style="width:100%; background:var(--border-color);"></div>`;
-            legend.innerHTML = `<div class="payout-legend-row"><span>No sales this period</span></div>`;
+    /** Big Record Breaker: each agent's highest single deal by ANS (all
+     *  combined, 100% credit on shared cases), top 5. */
+    function renderRecordBreakers(rows, periodText) {
+        const box = document.getElementById("brList");
+        const rule = document.getElementById("brRule");
+        if (!box) return;
+        if (rule) rule.textContent = `Top 5 single cases by ANS · all combined, 100% credit · ${periodText}`;
+        if (rows == null) {
+            box.innerHTML = `<div class="top-row"><span class="top-empty">Sales Report data is still being prepared.</span></div>`;
             return;
         }
-        bar.innerHTML = segments.filter(x => x.value > 0).map(x =>
-            `<div class="payout-seg" title="${escapeHtml(x.label)}"
-                  style="width:${(x.value / sum * 100).toFixed(2)}%; background:${CHANNEL_COLORS[x.key]};"></div>`
-        ).join("");
-        legend.innerHTML = segments.map(x => `
-            <div class="payout-legend-row">
-                <span class="payout-dot" style="background:${CHANNEL_COLORS[x.key]}"></span>
-                <span class="payout-name">${escapeHtml(x.label)}</span>
-                <span class="payout-pct">${(x.value / sum * 100).toFixed(1)}%</span>
-                <strong class="payout-amt">${fmtRM(x.value)}</strong>
-            </div>`).join("");
+        if (!rows.length) {
+            box.innerHTML = `<div class="top-row"><span class="top-empty">No deals this year yet.</span></div>`;
+            return;
+        }
+        box.innerHTML = rows.map((r, i) => {
+            const internal = String(r.channel).toLowerCase() === "internal";
+            const when = r.month ? MONTH_NAMES[r.month - 1].slice(0, 3) : "";
+            const deal = `${r.customer || "-"}${when ? ` · ${when}` : ""}`;
+            return `
+            <div class="top-row">
+                <span class="top-rank rank-circle${i === 0 ? " rank-first" : ""}">${i + 1}</span>
+                <span class="top-tag ${internal ? "int" : "out"}">${internal ? "INT" : "OUT"}</span>
+                <span class="top-name br-name">${escapeHtml((r.agents && r.agents.length ? r.agents : [r.agent]).map(titleCase).join(" & "))}
+                    <span class="br-deal" title="${escapeHtml(deal)}">${escapeHtml(deal)}</span></span>
+                <span class="top-amt tp-ans">${fmtRM(r.ans)}</span>
+            </div>`;
+        }).join("");
+    }
+
+    /** Top Direct Group: Outsource leaders ranked by their direct group's
+     *  total ANS -- own ANS plus each direct report's (Data page Reports To),
+     *  for the months that link was in force. Hover a row for the members. */
+    function renderDirectGroups(rows, periodText) {
+        const box = document.getElementById("dgList");
+        const rule = document.getElementById("dgRule");
+        if (!box) return;
+        if (rule) rule.textContent = `Outsource leader · by team total ANS (own + direct team) · ${periodText}`;
+        if (rows == null) {
+            box.innerHTML = `<div class="top-row"><span class="top-empty">Sales Report data is still being prepared.</span></div>`;
+            return;
+        }
+        if (!rows.length) {
+            box.innerHTML = `<div class="top-row"><span class="top-empty">No Outsource leader with a direct team yet.</span></div>`;
+            return;
+        }
+        box.innerHTML = rows.map((r, i) => {
+            const members = r.members || [];
+            const tip = [`${titleCase(r.agent)} (own): ${fmtRM(r.own_ans)}`]
+                .concat(members.map(m => `${titleCase(m.agent)}: ${fmtRM(m.ans)}`))
+                .concat([`Team total: ${fmtRM(r.team_ans)}`]).join("\n");
+            const n = members.length;
+            return `
+            <div class="top-row" title="${escapeHtml(tip)}">
+                <span class="top-rank rank-circle${i === 0 ? " rank-first" : ""}">${i + 1}</span>
+                <span class="top-tag out">OUT</span>
+                <span class="top-name br-name">${escapeHtml(titleCase(r.agent))}
+                    <span class="br-deal">Own ${escapeHtml(fmtRM(r.own_ans))} · ${n} direct ${n === 1 ? "member" : "members"}</span></span>
+                <span class="top-amt tp-ans">${fmtRM(r.team_ans)}</span>
+            </div>`;
+        }).join("");
+    }
+
+    /** "2025-12-07" -> "7 Dec 2025". */
+    function fmtDay(iso) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ""));
+        if (!m) return "";
+        return `${parseInt(m[3], 10)} ${MONTH_NAMES[parseInt(m[2], 10) - 1].slice(0, 3)} ${m[1]}`;
+    }
+
+    /** Top Rookie: agents whose first ever sale is on or after the join
+     *  cut-off, top 5 by the year's ANS. "Joined" is the first sale date
+     *  because no reliable join date is kept (user, 4 Dec 2026). */
+    function renderTopRookies(data, fromIso, periodText) {
+        // A separate card each for Internal and Outsource rookies (user,
+        // 4 Dec 2026), each ranked within its own channel.
+        const since = fmtDay(fromIso || "2025-10-01");
+        const fill = (listId, ruleId, label, rows) => {
+            const box = document.getElementById(listId);
+            const rule = document.getElementById(ruleId);
+            if (!box) return;
+            if (rule) rule.textContent = `Joined from ${since} · Top 5 ${label} rookies by annual ANS · ${periodText}`;
+            if (data == null) {
+                box.innerHTML = `<div class="top-row"><span class="top-empty">Sales Report data is still being prepared.</span></div>`;
+                return;
+            }
+            box.innerHTML = (rows && rows.length)
+                ? rows.map((r, i) => `
+                <div class="top-row">
+                    <span class="top-rank rank-circle${i === 0 ? " rank-first" : ""}">${i + 1}</span>
+                    <span class="top-name" title="First sale ${escapeHtml(fmtDay(r.first_sale))}">${escapeHtml(titleCase(r.agent))}</span>
+                    <span class="tp-cases tr-since">since ${escapeHtml(fmtDay(r.first_sale))}</span>
+                    <span class="tp-cases">${r.cases} ${r.cases === 1 ? "case" : "cases"}</span>
+                    <span class="top-amt tp-ans">${fmtRM(r.ans)}</span>
+                </div>`).join("")
+                : `<div class="top-row"><span class="top-empty">No ${label} rookie sales this year yet.</span></div>`;
+        };
+        fill("trIntList", "trIntRule", "Internal", data && data.internal);
+        fill("trOutList", "trOutRule", "Outsource", data && data.outsource);
+    }
+
+    /** Full ranking (user, 4 Dec 2026): every Internal / Outsource agent
+     *  with ANS in the period, by annual ANS, with a column heading row. */
+    function renderFullRanking(data, periodText) {
+        const fill = (listId, ruleId, label, rows) => {
+            const box = document.getElementById(listId);
+            const rule = document.getElementById(ruleId);
+            if (!box) return;
+            const n = rows ? rows.length : 0;
+            if (rule) rule.textContent = `${n} ${n === 1 ? "agent" : "agents"} · ranked by annual ANS · ${periodText}`;
+            if (data == null) {
+                box.innerHTML = `<div class="top-row"><span class="top-empty">Sales Report data is still being prepared.</span></div>`;
+                return;
+            }
+            if (!n) {
+                box.innerHTML = `<div class="top-row"><span class="top-empty">No ${label} sales this year yet.</span></div>`;
+                return;
+            }
+            box.innerHTML = `
+                <div class="top-row fr-head">
+                    <span class="fr-rank-h">#</span>
+                    <span class="top-name">Agent</span>
+                    <span class="tp-cases">Cases</span>
+                    <span class="top-amt tp-ans">ANS</span>
+                </div>` + rows.map((r, i) => `
+                <div class="top-row">
+                    <span class="top-rank rank-circle${i === 0 ? " rank-first" : ""}">${i + 1}</span>
+                    <span class="top-name">${escapeHtml(titleCase(r.agent))}</span>
+                    <span class="tp-cases">${r.cases}</span>
+                    <span class="top-amt tp-ans">${fmtRM(r.ans)}</span>
+                </div>`).join("");
+        };
+        fill("frIntList", "frIntRule", "Internal", data && data.internal);
+        fill("frOutList", "frOutRule", "Outsource", data && data.outsource);
     }
 
     function setBusy(busy) {
@@ -241,14 +401,17 @@
             if (!res.ok) throw new Error(data.error || "Failed to load overview");
 
             if (!data.ready) {
-                moneyRow.innerHTML = "";
-                countsRow.innerHTML = "";
-                document.getElementById("payoutBar").innerHTML = "";
-                document.getElementById("payoutLegend").innerHTML = "";
-                document.getElementById("topPerformers").innerHTML = "";
-                document.getElementById("salesBar").innerHTML = "";
-                document.getElementById("salesLegend").innerHTML = "";
-                document.getElementById("topSalesPerformers").innerHTML = "";
+                cardsRow.innerHTML = "";
+                document.getElementById("mdpcList").innerHTML = "";
+                document.getElementById("tpIntList").innerHTML = "";
+                document.getElementById("tpOutList").innerHTML = "";
+                document.getElementById("trIntList").innerHTML = "";
+                document.getElementById("trOutList").innerHTML = "";
+                document.getElementById("frIntList").innerHTML = "";
+                document.getElementById("frOutList").innerHTML = "";
+                document.getElementById("tcList").innerHTML = "";
+                document.getElementById("brList").innerHTML = "";
+                document.getElementById("dgList").innerHTML = "";
                 const keepTrying = retries < MAX_RETRIES;
                 document.getElementById("overviewEmptyMsg").textContent = keepTrying
                     ? `${data.message || "Commission data is still being prepared."} Retrying…`
@@ -262,20 +425,26 @@
             }
 
             renderCards(data.totals, data.prev_totals);
-            renderPayoutByType(data.totals);
-            renderTopPerformers(data.top_performers);
-            renderSalesByType(data.sales_by_type);
-            renderTopSales(data.top_sales);
+            {
+                const mth = parseInt(state.month, 10);
+                const thru = mth > 0 ? mth : (data.ytd_through || 12);
+                const periodText = `January – ${MONTH_NAMES[thru - 1]} ${state.year}`;
+                renderMillionClub(data.million_club, data.million_club_bar, periodText);
+                renderTopProducers(data.top_producers, periodText);
+                renderTopCases(data.top_cases, periodText);
+                renderRecordBreakers(data.record_breakers, periodText);
+                renderDirectGroups(data.direct_groups, periodText);
+                renderTopRookies(data.top_rookies, data.top_rookie_from, periodText);
+                renderFullRanking(data.full_ranking, periodText);
+            }
 
             // A year-to-date view names its range rather than a single month,
             // so the heading cannot be read as one month's figures.
             const mth = parseInt(state.month, 10);
+            document.getElementById("overviewTitle").textContent = `${state.year} Sales Leaderboard`;
             document.getElementById("overviewPeriod").textContent = (mth > 0)
                 ? `${MONTH_NAMES[mth - 1]} ${state.year}`
                 : `January – ${MONTH_NAMES[(data.ytd_through || 12) - 1]} ${state.year}`;
-            document.getElementById("overviewSubHeader").textContent = data.scoped_to_agent
-                ? `Sales & commission analysis — ${data.scoped_to_agent}`
-                : "Sales & commission analysis — all agents";
         } catch (err) {
             console.error("Overview load failed:", err);
             document.getElementById("overviewEmptyMsg").textContent = err.message;
@@ -299,11 +468,55 @@
         }
     }
 
+    /** Export PDF (user, 4 Dec 2026): the server builds the leaderboard for
+     *  the year and period picked in the menu; the file is saved straight
+     *  away. */
+    async function exportPdf() {
+        const btn = document.getElementById("lbExportPdf");
+        if (!btn || btn.disabled) return;
+        const label = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '<span class="icon">⏳</span> Building PDF…';
+        try {
+            const url = `/api/overview/pdf?year=${encodeURIComponent(state.year)}`
+                + `&month=${encodeURIComponent(state.month)}`;
+            const res = await fetch(url);
+            if (!res.ok) {
+                const body = await res.json().catch(() => ({}));
+                alert(body.message || body.error || "Failed to build the PDF.");
+                return;
+            }
+            const blob = await res.blob();
+            const cd = res.headers.get("Content-Disposition") || "";
+            const m = cd.match(/filename="([^"]+)"/);
+            const objectUrl = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = objectUrl;
+            link.download = m ? m[1] : `sales_leaderboard_${state.year}.pdf`;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(objectUrl);
+        } catch (err) {
+            console.error("Failed to download the Sales Leaderboard PDF:", err);
+            alert("Failed to download the PDF: " + err.message);
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = label;
+        }
+    }
+
     function init() {
         state.year = yearSelect.value;
-        state.month = monthSelect.value;
+        // Opening the Sales Leaderboard always starts on "All months (year to
+        // date)" (user, 2026-12-04), even if the browser restores an earlier pick.
+        monthSelect.value = "0";
+        state.month = "0";
         yearSelect.addEventListener("change", () => { state.year = yearSelect.value; loadOverview(); });
         monthSelect.addEventListener("change", () => { state.month = monthSelect.value; loadOverview(); });
+        attachPanelTips();
+        const pdfBtn = document.getElementById("lbExportPdf");
+        if (pdfBtn) pdfBtn.addEventListener("click", exportPdf);
 
         const logoutBtn = document.getElementById("logoutBtn");
         if (logoutBtn) {

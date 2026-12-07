@@ -3340,7 +3340,21 @@ def _overview_public_totals(totals):
     return {k: v for k, v in totals.items() if not k.startswith("_")}
 
 
-def _overview_unified_for_range(year: int, months):
+def _overview_card_month(mth: int, unified, totals) -> dict:
+    """One month's line in the top cards' hovers: agents and sales split
+    Internal / Outsource, and the month's customer count."""
+    rows = unified or []
+    def is_int(r):
+        return str(r.get("type") or "").lower() == "internal"
+    return {"m": int(mth),
+            "agents_int": sum(1 for r in rows if is_int(r)),
+            "agents_out": sum(1 for r in rows if not is_int(r)),
+            "customers": int((totals or {}).get("customers") or 0),
+            "sales_int": round(sum(float(r.get("sales") or 0) for r in rows if is_int(r)), 2),
+            "sales_out": round(sum(float(r.get("sales") or 0) for r in rows if not is_int(r)), 2)}
+
+
+def _overview_unified_for_range(year: int, months, per_month: list | None = None):
     """(unified_agent_rows, totals) summed across several months.
 
     Money adds up, but the counts cannot: an agent selling in March and in July
@@ -3361,6 +3375,8 @@ def _overview_unified_for_range(year: int, months):
         if unified is None:
             continue
         got_any = True
+        if per_month is not None:
+            per_month.append(_overview_card_month(int(mth), unified, totals))
         for r in unified:
             key = (r["agent"], r["type"])
             acc = merged.setdefault(key, {
@@ -3505,6 +3521,390 @@ def _overview_unified_for_month(year: int, month: int):
     return unified, totals
 
 
+
+
+_OVERVIEW_COLLECTED_CACHE: dict[tuple, tuple[float, float]] = {}
+
+# Million Dollar Producer Club (user, 4 Dec 2026): an agent whose Collected
+# Payment reaches this bar. Collected is the Sales Report's own per-agent
+# Collected Payment -- cash received on the year's invoices from January to
+# the end of the chosen month -- so the club always agrees with that column.
+MILLION_DOLLAR_CLUB_BAR = 1_000_000.0
+
+
+TOP_PRODUCERS_N = 5
+
+# Top Rookie (user, 4 Dec 2026): agents who joined from 1 Oct 2025, top 5 by
+# the year's ANS. No join date is kept anywhere reliable (the Data page Start
+# Date is blank, ERP account dates begin Jan 2026), so "joined" is the date of
+# the agent's FIRST EVER invoice, across every ERP spelling of the person
+# (user's choice, same day).
+TOP_ROOKIE_JOINED_FROM = "2025-10-01"
+TOP_ROOKIE_N = 5
+_FIRST_SALE_CACHE: dict = {}
+
+
+def _agent_first_sale_dates() -> dict[str, str]:
+    """ERP agent name -> date (YYYY-MM-DD, Malaysia time) of that name's
+    earliest non-deleted invoice, any year. Agents are resolved from the user
+    and agent tables together, as the commission scripts do."""
+    hit = _FIRST_SALE_CACHE.get("v")
+    if hit and (time.time() - hit[0]) < _RESPONSE_CACHE_TTL_SECONDS:
+        return hit[1]
+    sql = """
+        SELECT a.name,
+               to_char(MIN(i.invoice_date AT TIME ZONE 'Asia/Kuala_Lumpur'), 'YYYY-MM-DD') AS first_day
+          FROM invoice i
+          JOIN (
+            SELECT DISTINCT ON (au.bubble_id) au.bubble_id, au.name
+              FROM (
+                SELECT u.bubble_id, u.name, 1 AS pri FROM "user" u
+                 WHERE u.bubble_id IS NOT NULL AND COALESCE(BTRIM(u.agent_type), '') <> ''
+                UNION ALL
+                SELECT ag.bubble_id, ag.name, 2 FROM agent ag WHERE ag.bubble_id IS NOT NULL
+                UNION ALL
+                SELECT u2.bubble_id, u2.name, 3 FROM "user" u2 WHERE u2.bubble_id IS NOT NULL
+              ) au
+             ORDER BY au.bubble_id, au.pri
+          ) a ON a.bubble_id = i.linked_agent
+         WHERE COALESCE(i.is_deleted, FALSE) IS NOT TRUE
+           AND i.invoice_date IS NOT NULL
+           AND COALESCE(BTRIM(a.name), '') <> ''
+         GROUP BY a.name
+    """
+    out = None
+    for attempt in range(3):
+        try:
+            rows = _pg_query(sql)
+            out = {str(r.get("name") or "").strip(): str(r.get("first_day") or "")
+                   for r in rows or [] if r.get("first_day")}
+            break
+        except Exception:
+            if attempt < 2:
+                time.sleep(1.5 * (attempt + 1))
+            else:
+                _log("[OVERVIEW] first sale dates failed: " + traceback.format_exc())
+    if out is None:
+        return hit[1] if hit else {}
+    _FIRST_SALE_CACHE["v"] = (time.time(), out)
+    return out
+
+
+def _overview_first_sale_by_display() -> dict[str, str]:
+    """Sales Report display name -> the person's first ever sale date: every
+    ERP spelling is folded to the Sales Report's identity (the same Agent
+    Roles match), and the earliest date wins, so a second ERP record opened
+    later never makes an old agent look new."""
+    firsts = _agent_first_sale_dates()
+    if not firsts:
+        return {}
+    roles = _sales_report_role_index()
+    by_identity: dict[str, str] = {}
+    displays: dict[str, set] = {}
+    for raw, day in firsts.items():
+        role = _sales_report_lookup_role(raw, roles)
+        ident = _sales_report_identity(raw, role)
+        if ident not in by_identity or day < by_identity[ident]:
+            by_identity[ident] = day
+        displays.setdefault(ident, set()).add(_sales_report_display_name(raw, role))
+    out: dict[str, str] = {}
+    for ident, names in displays.items():
+        for name in names:
+            prev = out.get(name)
+            if prev is None or by_identity[ident] < prev:
+                out[name] = by_identity[ident]
+    return out
+
+
+def _overview_sales_report_lists(year: int, through: int | None):
+    """(million_club, top_producers, top_rookies, top_cases, record_breakers)
+    from one Sales Report
+    build, or Nones while the Sales Report has no data yet.
+
+    million_club: every agent whose Collected Payment reaches the bar,
+    biggest first. top_producers (user, 4 Dec 2026): the top 5 agents by ANS
+    for the year to the chosen month -- the Sales Report's ACC ANS, one row
+    per agent, Internal and Outsource ranked together."""
+    try:
+        payload = _sales_report_payload(year, through)
+    except Exception:
+        _log("[OVERVIEW] sales report lists failed: " + traceback.format_exc())
+        return None, None, None, None, None, None, None, None
+    if not payload:
+        return None, None, None, None, None, None, None, None
+    agents = payload.get("agents") or []
+    members = [{"agent": a.get("agent") or "", "channel": a.get("channel") or "",
+                "collected": round(float(a.get("collected") or 0), 2)}
+               for a in agents
+               if float(a.get("collected") or 0) >= MILLION_DOLLAR_CLUB_BAR]
+    members.sort(key=lambda m: -m["collected"])
+    # Top Producers, split into Internal and Outsource agents (user, 4 Dec
+    # 2026): top 5 of each by ACC ANS, each ranked within its own channel.
+    ranked = sorted(
+        ({"agent": a.get("agent") or "", "channel": a.get("channel") or "",
+          "ans": round(float(a.get("acc_ans") or 0), 2),
+          "cases": int(a.get("acc_noc") or 0)}
+         for a in agents if float(a.get("acc_ans") or 0) > 0),
+        key=lambda r: -r["ans"])
+    producers = {
+        "internal": [r for r in ranked if r["channel"].lower() == "internal"][:TOP_PRODUCERS_N],
+        "outsource": [r for r in ranked if r["channel"].lower() != "internal"][:TOP_PRODUCERS_N],
+    }
+    # Full ranking (user, 4 Dec 2026: "internal sales agent full ranking /
+    # outsource sales agent full ranking"): every agent with ANS in the
+    # period, same ACC ANS order as Top Producers, no cut-off.
+    full_ranking = {
+        "internal": [r for r in ranked if r["channel"].lower() == "internal"],
+        "outsource": [r for r in ranked if r["channel"].lower() != "internal"],
+    }
+    # Top Number of Cases (user, 4 Dec 2026): top 5 agents by the Sales
+    # Report's ACC cases for the year to the chosen month; ANS breaks a tie.
+    by_cases = sorted(
+        ({"agent": a.get("agent") or "", "channel": a.get("channel") or "",
+          "ans": round(float(a.get("acc_ans") or 0), 2),
+          "cases": int(a.get("acc_noc") or 0)}
+         for a in agents if int(a.get("acc_noc") or 0) > 0),
+        key=lambda r: (-r["cases"], -r["ans"]))[:TOP_PRODUCERS_N]
+    # Big Record Breaker (user, 4 Dec 2026): highest single deal ANS, all
+    # combined (Internal + Outsource, RES + COM) with 100% credit. Ranked BY
+    # CASE (user, same day: "should be by cases"): the 5 biggest cases, so one
+    # agent can hold more than one place (Chan Wing On's two Jun Chong
+    # blocks are 2nd and 3rd). A case shared by several agents counts in full
+    # for each of them in the Sales Report; here it is listed once, with
+    # every agent on it.
+    deals: dict = {}
+    for a in agents:
+        name = a.get("agent") or ""
+        for line in a.get("ep_lines") or []:
+            ans = float(line.get("s") or 0)
+            if ans <= 0:
+                continue
+            customer = str(line.get("n") or "").strip()
+            month = int(line.get("m") or 0)
+            key = (" ".join(customer.upper().split()), month, round(ans, 2))
+            deal = deals.get(key)
+            if deal is None:
+                deals[key] = {"agent": name, "agents": [name],
+                              "channel": a.get("channel") or "",
+                              "ans": round(ans, 2), "customer": customer,
+                              "month": month, "type": line.get("k") or ""}
+            elif name not in deal["agents"]:
+                deal["agents"].append(name)
+                deal["agent"] = " & ".join(deal["agents"])
+    record_breakers = sorted(
+        deals.values(), key=lambda r: (-r["ans"], r["month"], r["customer"]))[:TOP_PRODUCERS_N]
+    for r in record_breakers:
+        r["of_cases"] = len(deals)
+    try:
+        direct_groups = _overview_top_direct_groups(
+            agents, int(year), int(payload.get("last_month") or 12))
+    except Exception:
+        _log("[OVERVIEW] top direct group failed: " + traceback.format_exc())
+        direct_groups = None
+    # Month by month behind every agent's figures, for the row hovers (user,
+    # 4 Dec 2026: "show how it is calculated as in up to date EP point"):
+    # agent -> [[month, cases, RES ANS, COM ANS, collected], ...].
+    agent_months = {}
+    for a in agents:
+        by_m: dict[int, list] = {}
+        for t in a.get("types") or []:
+            kind = str(t.get("type") or "").upper()
+            for i, cell in enumerate(t.get("months") or []):
+                noc = int(cell.get("noc") or 0)
+                ans = float(cell.get("ans") or 0)
+                got = sum(float(c.get("c") or 0) for c in (cell.get("custs") or []) if c)
+                if not (noc or ans or got):
+                    continue
+                row = by_m.setdefault(i + 1, [i + 1, 0, 0.0, 0.0, 0.0])
+                row[1] += noc
+                row[2 if kind != "COM" else 3] += ans
+                row[4] += got
+        if by_m:
+            agent_months[a.get("agent") or ""] = [
+                [r[0], r[1], round(r[2], 2), round(r[3], 2), round(r[4], 2)]
+                for _, r in sorted(by_m.items())]
+    return (members, producers, _overview_top_rookies(agents), by_cases,
+            record_breakers, direct_groups, full_ranking, agent_months)
+
+
+TOP_DIRECT_GROUP_N = 5
+
+
+def _overview_top_direct_groups(agents, year: int, last_month: int) -> list:
+    """Top Direct Group (user, 4 Dec 2026): Outsource leaders ranked by their
+    direct group's total ANS -- the leader's own ANS plus every agent whose
+    Data page "Reports To" names the leader, counted month by month for the
+    months that link was in force (direct reports only, no deeper levels).
+    A leader is an agent on the Outsource line of the Sales Report with at
+    least one direct report in the period."""
+    rates_dir = str(REPO_ROOT / "1. Basic Commission" / "3. Python Script")
+    if rates_dir not in sys.path:
+        sys.path.append(rates_dir)
+    from basic_commission_rates import effective_covers, effective_start
+
+    roles_index = _sales_report_role_index()
+    role_rows: dict[str, list] = {}
+    for r in db.list_agent_roles():
+        name = str(r.get("agent") or "").strip()
+        if name:
+            role_rows.setdefault(name, []).append(r)
+
+    def monthly_ans(agent_row) -> dict[int, float]:
+        out: dict[int, float] = {}
+        for t in agent_row.get("types") or []:
+            for i, cell in enumerate(t.get("months") or []):
+                out[i + 1] = out.get(i + 1, 0.0) + float(cell.get("ans") or 0)
+        return out
+
+    by_role = {str(a.get("role_agent") or ""): a for a in agents if a.get("role_agent")}
+
+    def leader_of(member: str, month: int) -> str:
+        """The role agent `member` reports to in `month`, or ""."""
+        target = f"{year:04d}-{month:02d}"
+        live = [r for r in role_rows.get(member, [])
+                if effective_covers(str(r.get("effective_from") or ""), target)
+                and str(r.get("reports_to") or "").strip()]
+        if not live:
+            return ""
+        live.sort(key=lambda r: effective_start(str(r.get("effective_from") or "")))
+        raw = str(live[-1].get("reports_to") or "").strip()
+        role = _sales_report_lookup_role(raw, roles_index)
+        return str(role.get("agent") or raw).strip()
+
+    groups: dict[str, dict] = {}
+    for member in role_rows:
+        m_row = by_role.get(member)
+        m_ans = monthly_ans(m_row) if m_row else {}
+        for month in range(1, last_month + 1):
+            lead = leader_of(member, month)
+            if not lead or lead == member:
+                continue
+            g = groups.setdefault(lead, {"members": {}})
+            g["members"][member] = g["members"].get(member, 0.0) + m_ans.get(month, 0.0)
+
+    out = []
+    for lead, g in groups.items():
+        l_row = by_role.get(lead)
+        if not l_row or str(l_row.get("channel") or "").lower() != "outsource":
+            continue
+        own = float(l_row.get("acc_ans") or 0)
+        members = []
+        for m, ans in g["members"].items():
+            row = by_role.get(m)
+            members.append({"agent": (row or {}).get("agent") or m.upper(),
+                            "ans": round(ans, 2)})
+        members.sort(key=lambda x: -x["ans"])
+        total = own + sum(x["ans"] for x in members)
+        out.append({"agent": l_row.get("agent") or lead, "channel": "Outsource",
+                    "own_ans": round(own, 2), "team_ans": round(total, 2),
+                    "members": members})
+    out.sort(key=lambda r: -r["team_ans"])
+    return out[:TOP_DIRECT_GROUP_N]
+
+
+def _overview_top_rookies(agents) -> dict | None:
+    """Top Rookie: Sales Report agents whose first ever sale is on or after
+    TOP_ROOKIE_JOINED_FROM, top 5 by ACC ANS for Internal and top 5 for
+    Outsource (user, 2026-12-04: "top rookie do by internal and outsource").
+    None when the first-sale dates cannot be read."""
+    firsts = _overview_first_sale_by_display()
+    if not firsts:
+        return None
+    rookies = []
+    for a in agents:
+        first = firsts.get(str(a.get("agent") or ""))
+        ans = float(a.get("acc_ans") or 0)
+        if not first or first < TOP_ROOKIE_JOINED_FROM or ans <= 0:
+            continue
+        rookies.append({"agent": a.get("agent") or "", "channel": a.get("channel") or "",
+                        "ans": round(ans, 2), "cases": int(a.get("acc_noc") or 0),
+                        "first_sale": first})
+    rookies.sort(key=lambda r: -r["ans"])
+    return {
+        "internal": [r for r in rookies if r["channel"].lower() == "internal"][:TOP_ROOKIE_N],
+        "outsource": [r for r in rookies if r["channel"].lower() != "internal"][:TOP_ROOKIE_N],
+    }
+
+
+def _overview_collected(year: int, months) -> float | None:
+    """Total Collected Payment card (user, 4 Dec 2026): cash received in the
+    chosen month(s) -- every payment whose payment date (Malaysia time) falls
+    in the period, on any invoice that is not deleted, whatever year the
+    invoice is from. None when the payment table cannot be read, so the card
+    shows a dash rather than a made-up zero."""
+    months = sorted(int(m) for m in months if int(m) >= 1)
+    if not months:
+        return None
+    key = (int(year), months[0], months[-1])
+    hit = _OVERVIEW_COLLECTED_CACHE.get(key)
+    if hit and (time.time() - hit[0]) < _RESPONSE_CACHE_TTL_SECONDS:
+        return hit[1]
+    m0, m1 = months[0], months[-1]
+    ey, em = (year + 1, 1) if m1 >= 12 else (year, m1 + 1)
+    sql = f"""
+        SELECT SUM(COALESCE(p.amount, 0))::numeric AS paid
+          FROM payment p
+          JOIN invoice i ON i.bubble_id = p.linked_invoice
+         WHERE COALESCE(i.is_deleted, FALSE) IS NOT TRUE
+           AND p.payment_date >= TIMESTAMPTZ '{year:04d}-{m0:02d}-01 00:00+08'
+           AND p.payment_date <  TIMESTAMPTZ '{ey:04d}-{em:02d}-01 00:00+08'
+    """
+    value = None
+    for attempt in range(3):
+        try:
+            rows = _pg_query(sql)
+            value = float((rows or [{}])[0].get("paid") or 0)
+            break
+        except Exception:
+            if attempt < 2:
+                time.sleep(1.5 * (attempt + 1))
+            else:
+                _log("[OVERVIEW] could not read collected payments\n" + traceback.format_exc())
+    if value is None:
+        return hit[1] if hit else None
+    _OVERVIEW_COLLECTED_CACHE[key] = (time.time(), value)
+    return value
+
+
+def _overview_collected_by_month(year: int, months) -> dict | None:
+    """Total Collected Payment split by payment month (Malaysia time), for
+    the card's hover. Same rule as _overview_collected; None if unreadable."""
+    months = sorted(int(m) for m in months if int(m) >= 1)
+    if not months:
+        return None
+    key = ("by_month", int(year), months[0], months[-1])
+    hit = _OVERVIEW_COLLECTED_CACHE.get(key)
+    if hit and (time.time() - hit[0]) < _RESPONSE_CACHE_TTL_SECONDS:
+        return hit[1]
+    m0, m1 = months[0], months[-1]
+    ey, em = (year + 1, 1) if m1 >= 12 else (year, m1 + 1)
+    sql = f"""
+        SELECT EXTRACT(MONTH FROM p.payment_date AT TIME ZONE 'Asia/Kuala_Lumpur')::int AS m,
+               SUM(COALESCE(p.amount, 0))::numeric AS paid
+          FROM payment p
+          JOIN invoice i ON i.bubble_id = p.linked_invoice
+         WHERE COALESCE(i.is_deleted, FALSE) IS NOT TRUE
+           AND p.payment_date >= TIMESTAMPTZ '{year:04d}-{m0:02d}-01 00:00+08'
+           AND p.payment_date <  TIMESTAMPTZ '{ey:04d}-{em:02d}-01 00:00+08'
+         GROUP BY 1
+    """
+    value = None
+    for attempt in range(3):
+        try:
+            rows = _pg_query(sql)
+            value = {int(r.get("m")): float(r.get("paid") or 0) for r in (rows or [])}
+            break
+        except Exception:
+            if attempt < 2:
+                time.sleep(1.5 * (attempt + 1))
+            else:
+                _log("[OVERVIEW] could not read collected payments by month\n" + traceback.format_exc())
+    if value is None:
+        return hit[1] if hit else None
+    _OVERVIEW_COLLECTED_CACHE[key] = (time.time(), value)
+    return value
+
+
 @app.route("/api/overview")
 @login_required
 def get_overview():
@@ -3517,10 +3917,13 @@ def get_overview():
     months = list(range(1, _sales_report_last_month(year) + 1)) if ytd else []
 
     try:
+        card_months: list | None = []
         if ytd:
-            unified, totals = _overview_unified_for_range(year, months)
+            unified, totals = _overview_unified_for_range(year, months, card_months)
         else:
             unified, totals = _overview_unified_for_month(year, month)
+            if unified is not None:
+                card_months.append(_overview_card_month(month, unified, totals))
         if unified is None:
             _trigger_background_refresh(year, "internal")
             _trigger_background_refresh(year, "outsource")
@@ -3547,18 +3950,23 @@ def get_overview():
                                 if _normalize_search_text(r.get("agent")) == target]
                 prev_totals = build_commission_pack._report_overview_totals(prev_unified)
 
-        rank_changes = (build_commission_pack._rank_changes(unified, prev_unified)
-                        if prev_unified else {})
+        # Cash received in the period, beside Total Sales.
+        totals["collected"] = _overview_collected(year, months if ytd else [month])
+        # The cards' hover tables are company-wide, so an agent-scoped user
+        # does not get them.
+        if scope_agent:
+            card_months = None
+        else:
+            by_month = _overview_collected_by_month(year, months if ytd else [month])
+            for cm in card_months:
+                cm["collected"] = None if by_month is None else round(by_month.get(cm["m"], 0.0), 2)
+        if prev_totals is not None:
+            prev_totals["collected"] = _overview_collected(year, [prev_month])
 
-        # The sales leaderboard is its own ranking, not the commission one
-        # reordered: an agent with one large low-rate deal can top sales while
-        # sitting well down on commission, so the movement arrows have to be
-        # measured against last month's SALES order too.
-        by_sales = sorted(unified, key=lambda r: r.get("sales") or 0.0, reverse=True)
-        prev_by_sales = (sorted(prev_unified, key=lambda r: r.get("sales") or 0.0, reverse=True)
-                         if prev_unified else None)
-        sales_rank_changes = (build_commission_pack._rank_changes(by_sales, prev_by_sales)
-                              if prev_by_sales else {})
+        (million_club, top_producers, top_rookies, top_cases,
+         record_breakers, direct_groups, full_ranking,
+         agent_months) = _overview_sales_report_lists(
+            year, None if ytd else month)
 
         return jsonify({
             "ready": True,
@@ -3572,27 +3980,350 @@ def get_overview():
             # them out.
             "totals": _overview_public_totals(totals),
             "prev_totals": _overview_public_totals(prev_totals),
-            "top_performers": [
-                {**r, "rank_change": rank_changes.get(r["agent"], "flat")}
-                for r in unified[:10]
-            ],
-            "top_sales": [
-                {**r, "rank_change": sales_rank_changes.get(r["agent"], "flat")}
-                for r in by_sales[:10]
-            ],
-            # Sales split by who sold it. Summed from the agent rows already in
-            # hand rather than re-read, so the two can never disagree.
-            "sales_by_type": {
-                "internal": sum(r.get("sales") or 0.0
-                                for r in unified if r.get("type") == "Internal"),
-                "outsource": sum(r.get("sales") or 0.0
-                                 for r in unified if r.get("type") != "Internal"),
-            },
+            # Top Performers removed from the Sales Leaderboard 4 Dec 2026 (user).
+            "million_club": million_club,
+            "million_club_bar": MILLION_DOLLAR_CLUB_BAR,
+            "top_producers": top_producers,
+            "top_rookies": top_rookies,
+            "top_cases": top_cases,
+            "record_breakers": record_breakers,
+            "direct_groups": direct_groups,
+            "full_ranking": full_ranking,
+            "agent_months": agent_months,
+            "card_months": card_months,
+            # Total Agents split by channel over the whole period (each agent
+            # once), for that card's hover.
+            "agent_split": None if card_months is None else {
+                "internal": sum(1 for r in unified if str(r.get("type") or "").lower() == "internal"),
+                "outsource": sum(1 for r in unified if str(r.get("type") or "").lower() != "internal")},
+            "top_rookie_from": TOP_ROOKIE_JOINED_FROM,
             "agent_count": len(unified),
         })
     except Exception as e:
         _log("[OVERVIEW ERROR]\n" + traceback.format_exc())
         return jsonify({"error": str(e)}), 500
+
+
+_LB_MONTHS = ["January", "February", "March", "April", "May", "June", "July",
+              "August", "September", "October", "November", "December"]
+
+
+def _lb_title_case(name) -> str:
+    """Same as the page's titleCase(): "OLIVIER KOH" -> "Olivier Koh"."""
+    return re.sub(r"(^|[\s/(-])([a-z])", lambda m: m.group(1) + m.group(2).upper(),
+                  str(name or "").lower())
+
+
+def _sales_leaderboard_pdf(data: dict) -> bytes:
+    """The Sales Leaderboard page as an A4 portrait PDF (user, 4 Dec 2026):
+    the four dark cards, every leaderboard panel and the two full rankings,
+    in the page's order and colours."""
+    import io
+    from datetime import datetime
+    from xml.sax.saxutils import escape
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import (KeepTogether, PageBreak, Paragraph,
+                                    SimpleDocTemplate, Spacer, Table, TableStyle)
+
+    NAVY = colors.HexColor("#0f1922")
+    GOLD = colors.HexColor("#b8860b")
+    INT_C = colors.HexColor("#0B6350")
+    OUT_C = colors.HexColor("#B54A1D")
+    MUTED = colors.HexColor("#64748b")
+    LINE = colors.HexColor("#e2e8f0")
+
+    year = data.get("year")
+    month = int(data.get("month") or 0)
+    if data.get("ytd"):
+        thru = int(data.get("ytd_through") or 12)
+        period = f"January – {_LB_MONTHS[thru - 1]} {year}"
+    else:
+        period = f"{_LB_MONTHS[month - 1]} {year}"
+    # Panels always cover January to the chosen (or latest) month.
+    thru_m = int(data.get("ytd_through") or 12) if data.get("ytd") else month
+    panel_period = f"January – {_LB_MONTHS[thru_m - 1]} {year}"
+
+    def rm(v) -> str:
+        return f"RM {float(v or 0):,.2f}"
+
+    def compact(v) -> str:
+        if v is None:
+            return "-"
+        v = float(v or 0)
+        if abs(v) >= 1e6:
+            return f"RM {v / 1e6:.2f}m"
+        if abs(v) >= 1e3:
+            return f"RM {v / 1e3:.1f}k"
+        return rm(v)
+
+    st_title = ParagraphStyle("t", fontName="Helvetica-Bold", fontSize=18, leading=22, textColor=NAVY)
+    st_sub = ParagraphStyle("s", fontName="Helvetica", fontSize=9.5, leading=12, textColor=MUTED)
+    st_h = ParagraphStyle("h", fontName="Helvetica-Bold", fontSize=11, leading=14, textColor=NAVY)
+    st_rule = ParagraphStyle("r", fontName="Helvetica", fontSize=7.5, leading=9.5, textColor=MUTED)
+    st_cell = ParagraphStyle("c", fontName="Helvetica", fontSize=8, leading=10, textColor=NAVY)
+    st_small = ParagraphStyle("sm", fontName="Helvetica", fontSize=6.5, leading=8, textColor=MUTED)
+    st_card_l = ParagraphStyle("cl", fontName="Helvetica", fontSize=8, leading=10, textColor=colors.white)
+    st_card_v = ParagraphStyle("cv", fontName="Helvetica-Bold", fontSize=15, leading=18, textColor=colors.white)
+    st_head = ParagraphStyle("hd", fontName="Helvetica-Bold", fontSize=7, leading=9, textColor=colors.white)
+
+    def P(text, style=st_cell):
+        return Paragraph(text, style)
+
+    def tag(channel) -> str:
+        internal = str(channel or "").lower() == "internal"
+        c = "#0B6350" if internal else "#B54A1D"
+        return f'<font color="{c}"><b>{"INT" if internal else "OUT"}</b></font>'
+
+    def panel(title, rule, rows, widths, total_w, channel_word=None, header=None):
+        """One card: title (+ coloured channel word), rule line, ranked rows.
+        rows: list of cell lists (without the rank); rank 1 drawn in gold."""
+        t = escape(title)
+        if channel_word:
+            c = "#0B6350" if channel_word == "Internal" else "#B54A1D"
+            t += f' <font color="{c}" size="9">{escape(channel_word)}</font>'
+        flow = [P(t, st_h), P(escape(rule), st_rule), Spacer(1, 3)]
+        body = []
+        if header:
+            body.append([P("#", st_head)] + [P(h, st_head) for h in header])
+        if not rows:
+            body.append([P("", st_cell), P("<i>None yet.</i>", st_small)] + [""] * (len(widths) - 2))
+        # The rank is a plain table string, not a Paragraph, so "19" can never
+        # wrap to "1" over "9" (user, 4 Dec 2026).
+        for i, r in enumerate(rows):
+            body.append([str(i + 1)] + r)
+        tbl = Table(body, colWidths=widths)
+        style = [
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 3),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+            ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (0, -1), 7.5),
+            ("TEXTCOLOR", (0, 0), (0, -1), colors.white),
+            ("ALIGN", (0, 0), (0, -1), "CENTER"),
+            ("LEFTPADDING", (0, 0), (0, -1), 1),
+            ("RIGHTPADDING", (0, 0), (0, -1), 1),
+            ("TOPPADDING", (0, 0), (-1, -1), 1.8),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 1.8),
+            ("LINEBELOW", (0, 0), (-1, -2), 0.4, LINE),
+        ]
+        first = 1 if header else 0
+        if header:
+            style += [("BACKGROUND", (0, 0), (-1, 0), NAVY),
+                      ("LINEBELOW", (0, 0), (-1, 0), 0, NAVY)]
+        if rows:
+            style += [("BACKGROUND", (0, first), (0, -1), NAVY),
+                      ("BACKGROUND", (0, first), (0, first), GOLD)]
+        tbl.setStyle(TableStyle(style))
+        flow.append(tbl)
+        box = Table([[flow]], colWidths=[total_w])
+        box.setStyle(TableStyle([
+            ("BOX", (0, 0), (-1, -1), 0.6, LINE),
+            ("LEFTPADDING", (0, 0), (-1, -1), 6), ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+            ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ]))
+        return box
+
+    # Amounts and case counts never break at their space ("RM" over the
+    # number); the columns are sized to hold them on one line.
+    def right(text):
+        return P(text.replace(" ", "&nbsp;"),
+                 ParagraphStyle("rt", parent=st_cell, alignment=2, fontName="Helvetica-Bold"))
+
+    def small_right(text):
+        return P(text.replace(" ", "&nbsp;"), ParagraphStyle("srt", parent=st_small, alignment=2))
+
+    page_w, _ = A4
+    margin = 12 * mm
+    full_w = page_w - 2 * margin
+    gap = 5 * mm
+    vgap = 7  # between panel rows: keeps the leaderboard on page 1
+    half_w = (full_w - gap) / 2
+
+    def pair(left, right_):
+        t = Table([[left, "", right_]], colWidths=[half_w, gap, half_w])
+        t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
+                               ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                               ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                               ("TOPPADDING", (0, 0), (-1, -1), 0),
+                               ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
+        return t
+
+    inner = half_w - 12  # panel inner width (box padding 6 each side)
+    rank_w = 18
+
+    story = [P(f"{escape(str(year))} Sales Leaderboard", st_title),
+             P(escape(period) + " &nbsp;·&nbsp; generated "
+               + datetime.now().strftime("%d %b %Y %H:%M"), st_sub),
+             Spacer(1, 8)]
+
+    # The four dark cards.
+    tot = data.get("totals") or {}
+    cards = [("Total Agents", str(tot.get("agents") or 0)),
+             ("Total Customers/ Invoices", str(tot.get("customers") or 0)),
+             ("Total Sales", compact(tot.get("sales"))),
+             ("Total Collected Payment", compact(tot.get("collected")))]
+    cw = (full_w - 3 * 4 * mm) / 4
+    row, widths = [], []
+    for i, (label, value) in enumerate(cards):
+        row.append([P(escape(label), st_card_l), Spacer(1, 3), P(escape(value), st_card_v)])
+        widths.append(cw)
+        if i < 3:
+            row.append("")
+            widths.append(4 * mm)
+    ct = Table([row], colWidths=widths)
+    cstyle = [("VALIGN", (0, 0), (-1, -1), "TOP"),
+              ("TOPPADDING", (0, 0), (-1, -1), 7), ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+              ("LEFTPADDING", (0, 0), (-1, -1), 8)]
+    for i in range(0, 7, 2):
+        cstyle.append(("BACKGROUND", (i, 0), (i, 0), NAVY))
+    ct.setStyle(TableStyle(cstyle))
+    story += [ct, Spacer(1, 8)]
+
+    def producer_rows(rows):
+        return [[P(escape(_lb_title_case(r.get("agent")))),
+                 small_right(f'{int(r.get("cases") or 0)} case{"" if int(r.get("cases") or 0) == 1 else "s"}'),
+                 right(rm(r.get("ans")))] for r in (rows or [])]
+
+    pw = [rank_w, inner - rank_w - 40 - 72, 40, 72]
+
+    # Million Dollar Producer Club + Top Number of Cases
+    club = [[P(tag(m.get("channel")) + " " + escape(_lb_title_case(m.get("agent")))),
+             right(rm(m.get("collected")))] for m in (data.get("million_club") or [])]
+    club_p = panel("Million Dollar Producer Club",
+                   f"Collected Payment >= RM {float(data.get('million_club_bar') or 1e6):,.0f} · {panel_period}",
+                   club, [rank_w, inner - rank_w - 78, 78], half_w)
+    cases = [[P(tag(r.get("channel")) + " " + escape(_lb_title_case(r.get("agent")))),
+              small_right(rm(r.get("ans"))),
+              right(f'{int(r.get("cases") or 0)} cases')] for r in (data.get("top_cases") or [])]
+    cases_p = panel("Top Number of Cases", f"Top 5 by number of cases · {panel_period}",
+                    cases, [rank_w, inner - rank_w - 62 - 46, 62, 46], half_w)
+    story += [pair(club_p, cases_p), Spacer(1, vgap)]
+
+    tp = data.get("top_producers") or {}
+    story += [pair(
+        panel("Top Producers", f"Top 5 Internal agents by annual ANS · {panel_period}",
+              producer_rows(tp.get("internal")), pw, half_w, "Internal"),
+        panel("Top Producers", f"Top 5 Outsource agents by annual ANS · {panel_period}",
+              producer_rows(tp.get("outsource")), pw, half_w, "Outsource")), Spacer(1, vgap)]
+
+    # Big Record Breaker + Top Direct Group
+    br_rows = []
+    for r in (data.get("record_breakers") or []):
+        names = " &amp; ".join(escape(_lb_title_case(a)) for a in (r.get("agents") or [r.get("agent")]))
+        mo = int(r.get("month") or 0)
+        cust = " ".join(str(r.get("customer") or "-").split())
+        if len(cust) > 44:  # one line under the name, as on the page
+            cust = cust[:43].rstrip() + "…"
+        deal = escape(cust) + (f" · {_LB_MONTHS[mo - 1][:3]}" if mo else "")
+        br_rows.append([P(tag(r.get("channel")) + " " + names + f'<br/><font size="6.5" color="#64748b">{deal}</font>'),
+                        right(rm(r.get("ans")))])
+    br_p = panel("Big Record Breaker",
+                 f"Top 5 single cases by ANS · all combined, 100% credit · {panel_period}",
+                 br_rows, [rank_w, inner - rank_w - 72, 72], half_w)
+    dg_rows = []
+    for r in (data.get("direct_groups") or []):
+        nm = len(r.get("members") or [])
+        sub = f'Own {rm(r.get("own_ans"))} · {nm} direct member{"" if nm == 1 else "s"}'
+        dg_rows.append([P(tag(r.get("channel")) + " " + escape(_lb_title_case(r.get("agent")))
+                          + f'<br/><font size="6.5" color="#64748b">{escape(sub)}</font>'),
+                        right(rm(r.get("team_ans")))])
+    dg_p = panel("Top Direct Group",
+                 f"Outsource leader · by team total ANS (own + direct team) · {panel_period}",
+                 dg_rows, [rank_w, inner - rank_w - 72, 72], half_w)
+    story += [pair(br_p, dg_p), Spacer(1, vgap)]
+
+    # Top Rookie Internal / Outsource
+    def rookie_rows(rows):
+        out = []
+        for r in (rows or []):
+            fs = str(r.get("first_sale") or "")
+            try:
+                fs = datetime.strptime(fs[:10], "%Y-%m-%d").strftime("%d %b %Y").lstrip("0")
+            except ValueError:
+                pass
+            out.append([P(escape(_lb_title_case(r.get("agent")))
+                          + f'<br/><font size="6.5" color="#64748b">since {escape(fs)}</font>'),
+                        small_right(f'{int(r.get("cases") or 0)} case{"" if int(r.get("cases") or 0) == 1 else "s"}'),
+                        right(rm(r.get("ans")))])
+        return out
+    fr_from = str(data.get("top_rookie_from") or "2025-10-01")
+    try:
+        fr_from = datetime.strptime(fr_from, "%Y-%m-%d").strftime("%d %b %Y").lstrip("0")
+    except ValueError:
+        pass
+    tr = data.get("top_rookies") or {}
+    story += [pair(
+        panel("Top Rookie", f"Joined from {fr_from} · Top 5 Internal rookies by annual ANS · {panel_period}",
+              rookie_rows(tr.get("internal")), pw, half_w, "Internal"),
+        panel("Top Rookie", f"Joined from {fr_from} · Top 5 Outsource rookies by annual ANS · {panel_period}",
+              rookie_rows(tr.get("outsource")), pw, half_w, "Outsource"))]
+
+    # Full rankings on a fresh page, side by side.
+    fr = data.get("full_ranking") or {}
+    fw = [rank_w, inner - rank_w - 30 - 72, 30, 72]
+
+    def full_rows(rows):
+        return [[P(escape(_lb_title_case(r.get("agent")))),
+                 small_right(str(int(r.get("cases") or 0))),
+                 right(rm(r.get("ans")))] for r in (rows or [])]
+    fi, fo = fr.get("internal") or [], fr.get("outsource") or []
+    story += [PageBreak(), pair(
+        panel("Internal Sales Agent Full Ranking",
+              f"{len(fi)} agent{'' if len(fi) == 1 else 's'} · ranked by annual ANS · {panel_period}",
+              full_rows(fi), fw, half_w, header=["Agent", "Cases", "ANS"]),
+        panel("Outsource Sales Agent Full Ranking",
+              f"{len(fo)} agent{'' if len(fo) == 1 else 's'} · ranked by annual ANS · {panel_period}",
+              full_rows(fo), fw, half_w, header=["Agent", "Cases", "ANS"]))]
+
+    def footer(canvas, doc):
+        canvas.saveState()
+        canvas.setFont("Helvetica", 7)
+        canvas.setFillColor(MUTED)
+        canvas.drawString(margin, 6 * mm, f"{year} Sales Leaderboard · {period}")
+        canvas.drawRightString(page_w - margin, 6 * mm, f"Page {doc.page}")
+        canvas.restoreState()
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=margin, rightMargin=margin,
+                            topMargin=10 * mm, bottomMargin=12 * mm,
+                            title=f"{year} Sales Leaderboard", author="Finance Commission Dashboard")
+    doc.build(story, onFirstPage=footer, onLaterPages=footer)
+    return buf.getvalue()
+
+
+@app.route("/api/overview/pdf")
+@login_required
+def get_overview_pdf():
+    """Export PDF on the Sales Leaderboard (user, 4 Dec 2026): the same data
+    as /api/overview for the year and period chosen, laid out as a PDF."""
+    try:
+        res = get_overview()
+        status = 200
+        if isinstance(res, tuple):
+            res, status = res[0], res[1]
+        data = res.get_json() or {}
+        if status != 200 or not data.get("ready"):
+            return jsonify({"ready": False,
+                            "message": data.get("message") or data.get("error")
+                            or "The Sales Leaderboard is still being prepared. Try again shortly."}), 409
+        pdf = _sales_leaderboard_pdf(data)
+        year = data.get("year")
+        if data.get("ytd"):
+            thru = int(data.get("ytd_through") or 12)
+            name = f"sales_leaderboard_{year}_jan_{_LB_MONTHS[thru - 1][:3].lower()}.pdf"
+        else:
+            name = f"sales_leaderboard_{year}_{_LB_MONTHS[int(data.get('month')) - 1][:3].lower()}.pdf"
+        resp = make_response(pdf)
+        resp.headers["Content-Type"] = "application/pdf"
+        resp.headers["Content-Disposition"] = f'attachment; filename="{name}"'
+        return _no_store(resp)
+    except Exception:
+        _log("[SALES LEADERBOARD PDF ERROR]\n" + traceback.format_exc())
+        return jsonify({"error": "Failed to build the Sales Leaderboard PDF."}), 500
 
 
 # â”€â”€ Sales Report (EGA half-year sales table) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -5895,6 +6626,10 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
                 # Every ERP spelling folded into this row, so the scope filter
                 # below can still be asked in the ERP's own terms.
                 "raw_names": set(),
+                # The Agent Roles row this person resolved to (blank when
+                # none), so the Overview's Top Direct Group can match the
+                # roles' Reports To links to these rows.
+                "role_agent": str(role.get("agent") or "").strip(),
                 "lines": {},              # kind -> month -> [noc, ans]
                 # kind -> month -> [customer, ...], so a NOC cell can say who
                 # its cases were. Names only; the counts stay in "lines".
@@ -6141,6 +6876,7 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
         types = [k for k in ("RES", "COM") if entry["lines"].get(k)]
         out_agents.append({
             "agent": entry["agent"],
+            "role_agent": entry.get("role_agent", ""),
             "branch": entry["branch"],
             "channel": entry["channel"],
             "types": [{
