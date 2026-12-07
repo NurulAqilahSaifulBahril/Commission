@@ -5119,3 +5119,425 @@ body.lb-public .main-content {
         margin-left: auto;
     }
 }
+
+/* Sales Report on phones (user, 2026-12-07): the "Company-wide" heading --
+   and the branch / Fast Track headings that share its style -- shrink so
+   they stop taking a full line of large type above each table. */
+@media (max-width: 600px) {
+    .sr-main .sr-section-title {
+        font-size: 12px;
+        letter-spacing: 0.4px;
+        margin: 16px 0 6px;
+    }
+    .sr-main .sr-section-title:first-child {
+        margin-top: 2px;
+    }
+}
+
+/* Sales Report on phones (user, 2026-12-07): smaller table text, tighter
+   cells and a narrower name column, so more months fit on the screen. */
+@media (max-width: 600px) {
+    .sr-main .sr-block .sr-table,
+    .sr-main .sr-block .sr-table th,
+    .sr-main .sr-block .sr-table td {
+        font-size: 10px;
+    }
+    .sr-main .sr-block .sr-table th,
+    .sr-main .sr-block .sr-table td {
+        padding: 3px 5px;
+    }
+    .sr-main .sr-block .sr-table th.sr-no,
+    .sr-main .sr-block .sr-table td.sr-no {
+        width: 24px;
+    }
+    .sr-main .sr-block .sr-table th.sr-name,
+    .sr-main .sr-block .sr-table td.sr-name {
+        min-width: 110px;
+    }
+}
+
+/* Sales Report on phones (user, 2026-12-07): the "N cases need a property
+   check" notice in small type, and the same for its case list. */
+@media (max-width: 600px) {
+    .sr-main .sr-prop-review {
+        font-size: 11px;
+        line-height: 1.4;
+        padding: 8px 10px;
+    }
+    .sr-main .sr-prop-review-table th,
+    .sr-main .sr-prop-review-table td {
+        font-size: 10px;
+    }
+}
+
+/* Commission slip on phones (user, 2026-12-07): the popup fills the screen,
+   the slip stacks (info card over date, notes over totals) and the item
+   table scrolls sideways inside its box. Screen only: printing and Save PDF
+   keep the A4 layout. */
+@media screen and (max-width: 600px) {
+    #commissionSlipModal {
+        padding: 0;
+        align-items: stretch;
+    }
+    #commissionSlipModal .slip-modal-content {
+        width: 100%;
+        max-width: 100%;
+        max-height: 100dvh;
+        height: 100dvh;
+        border-radius: 0;
+    }
+    #commissionSlipModal .slip-actions-bar {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        padding: 10px 12px;
+    }
+    #commissionSlipModal .slip-actions-bar h3 {
+        font-size: 13px !important;
+    }
+    #commissionSlipModal #printSlipBtn {
+        padding: 4px 10px !important;
+        font-size: 11.5px !important;
+    }
+    .slip-document-container {
+        padding: 14px 12px 20px;
+    }
+    .slip-header-letterhead {
+        margin-bottom: 14px;
+        padding-bottom: 10px;
+    }
+    .slip-logo {
+        width: 70px;
+        margin-bottom: 6px;
+    }
+    .slip-company-name {
+        font-size: 15px;
+    }
+    .slip-company-address {
+        font-size: 10.5px;
+    }
+    .slip-title {
+        font-size: 15px;
+        letter-spacing: 1px;
+        margin-top: 8px;
+    }
+    .slip-meta-grid {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+        margin-bottom: 14px;
+    }
+    .slip-agent-info-card {
+        min-width: 0;
+        font-size: 11px;
+        padding: 8px 10px;
+        overflow-wrap: anywhere;
+    }
+    .slip-date-display {
+        text-align: left;
+        font-size: 12px;
+    }
+    .slip-paid-stamp {
+        font-size: 15px;
+    }
+    .slip-table-wrapper {
+        margin-bottom: 12px;
+        -webkit-overflow-scrolling: touch;
+    }
+    .slip-table {
+        font-size: 9.5px;
+    }
+    .slip-table th,
+    .slip-table td {
+        padding: 4px 4px;
+    }
+    .slip-summary-footer {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 12px;
+        margin-top: 10px;
+    }
+    .slip-notes-box {
+        min-height: 0;
+        font-size: 11px;
+        padding: 8px 10px;
+    }
+    .slip-totals-table {
+        min-width: 0;
+        width: 100%;
+        font-size: 11px;
+    }
+}
+@media screen and (max-width: 600px) {
+    .slip-table td.numeric {
+        white-space: nowrap;
+    }
+    .slip-table td:nth-child(2) {
+        min-width: 96px;
+    }
+}
+
+/* Basic Commission on phones (user, 2026-12-07): Agent Type, Search and
+   Payout Stage sit side by side in three equal boxes with small type, the
+   Clear cross beside them, so the whole panel fits the screen. Any other filter
+   showing (award filters on other tabs) takes the same share. */
+@media (max-width: 600px) {
+    .filter-panel:has(#agentTypeSelect) {
+        flex-wrap: wrap;
+        align-items: flex-end;
+        gap: 6px;
+        padding: 10px;
+    }
+    .filter-panel:has(#agentTypeSelect) .filter-group {
+        flex: 1 1 0;
+        min-width: 0;
+        gap: 3px;
+    }
+    .filter-panel:has(#agentTypeSelect) .filter-group label {
+        font-size: 10.5px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .filter-panel:has(#agentTypeSelect) .filter-group select,
+    .filter-panel:has(#agentTypeSelect) .filter-group input {
+        width: 100%;
+        min-width: 0;
+        height: 30px;
+        padding: 4px 6px;
+        font-size: 11px;
+        border-radius: 6px;
+        text-overflow: ellipsis;
+    }
+    .filter-panel:has(#agentTypeSelect) {
+        flex-wrap: nowrap;
+        align-items: center;
+    }
+    .filter-panel:has(#agentTypeSelect) .btn-clear {
+        flex: 0 0 auto;
+        padding: 0 2px;
+    }
+}
+
+/* Basic Commission hover boxes on phones (user, 2026-12-07): a tap opens the
+   box as a panel across the bottom of the screen, scrolling inside when
+   long, with an × in its corner to close it. */
+@media (hover: none) {
+    .comm-calc-tooltip.touch {
+        left: 8px !important;
+        right: 8px;
+        top: auto !important;
+        bottom: 10px;
+        width: auto !important;
+        max-width: none !important;
+        max-height: 65vh;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+        pointer-events: auto;
+        padding: 12px 14px;
+        font-size: 12px;
+    }
+    .comm-calc-tooltip.touch .tooltip-header {
+        font-size: 13px;
+        padding-right: 30px;
+    }
+    .comm-calc-tooltip.touch .tooltip-formula {
+        font-size: 12px;
+    }
+    .comm-calc-tooltip.touch .tooltip-subtext {
+        font-size: 11px;
+    }
+    .comm-calc-tooltip .tooltip-close {
+        position: sticky;
+        float: right;
+        top: 0;
+        margin: -6px -6px 0 8px;
+        width: 30px;
+        height: 30px;
+        border: 0;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.14);
+        color: #ffffff;
+        font-size: 20px;
+        line-height: 30px;
+        text-align: center;
+        cursor: pointer;
+        padding: 0;
+    }
+}
+
+/* A header button the open section does not offer (Download Report on
+   Production Bonus, user 2026-12-07). */
+.section-hidden {
+    display: none !important;
+}
+
+/* Basic Commission header buttons (user, 2026-12-07): the Sales
+   Leaderboard's line icons in place of the emoji; on a phone, icon-only
+   38px squares as there. */
+.main-content > .content-header .header-actions .btn .share-icon {
+    flex: 0 0 auto;
+}
+body.phone-mode .main-content > .content-header .header-actions .btn {
+    width: 38px;
+    height: 38px;
+    min-width: 38px;
+    padding: 0;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0;
+}
+body.phone-mode .main-content > .content-header .header-actions .btn .share-icon {
+    width: 19px;
+    height: 19px;
+}
+
+/* ANP on phones (user, 2026-12-07): the summary cards stay on one row and
+   the "ANP rules" note gets its own full-width row under them, instead of
+   being squeezed into a thin column beside the cards. */
+body.phone-mode .metrics-row:has(.anp-note-card) {
+    display: flex;
+    flex-wrap: wrap;
+    overflow-x: visible;
+}
+body.phone-mode .metrics-row:has(.anp-note-card) > .metric-card {
+    flex: 1 1 0;
+    min-width: 0;
+}
+body.phone-mode .rate-cards-group .rate-card.anp-note-card {
+    flex: 0 0 100%;
+    order: 99;          /* always after every other card */
+    padding: 8px 12px;
+    font-size: 11px;
+    line-height: 1.4;
+    text-align: left;
+    cursor: default;
+}
+body.phone-mode .anp-note-card .anp-note-title {
+    font-size: 11px;
+}
+body.phone-mode .anp-note-card .anp-note-tiers {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* Sales Report and Sales Leaderboard on phones (user, 2026-12-07: "card
+   became tall"). iPhone Safari can stretch the summary-card row inside the
+   page's fixed-height column -- the cards' desktop height:100% then fills it.
+   On phones the row and its cards are only as tall as their text. */
+@media (max-width: 600px) {
+    .sr-main .metrics-row,
+    .overview-main .metrics-row {
+        flex: 0 0 auto;
+        height: auto;
+        min-height: 0;
+        align-content: start;
+        align-items: start;
+        grid-auto-rows: auto;
+    }
+    .sr-main .metrics-row > .metric-card,
+    .overview-main .metrics-row > .metric-card {
+        height: auto;
+        min-height: 0;
+        align-self: stretch;
+    }
+}
+
+/* Left panel on phones (user, 2026-12-07): everything in it smaller --
+   narrower panel, smaller logo, type, menu rows and spacing -- so it takes
+   less of the screen. Basic Commission's ☰ panel (phone-mode) and the other
+   pages' panel below 600px alike. */
+@media (max-width: 600px) {
+    body aside.sidebar {
+        width: min(230px, 72vw) !important;
+        padding: 12px !important;
+    }
+    body aside.sidebar .sidebar-header {
+        gap: 4px;
+        margin-bottom: 14px;
+    }
+    body aside.sidebar .sidebar-logo {
+        max-width: 130px;
+    }
+    body aside.sidebar .sidebar-header h2,
+    body aside.sidebar .portal-eyebrow.neon-white {
+        font-size: 13px;
+        letter-spacing: 1px;
+        margin-top: 2px;
+    }
+    body aside.sidebar .sidebar-greeting {
+        font-size: 12px;
+    }
+    body aside.sidebar .sidebar-group {
+        margin-bottom: 14px;
+    }
+    body aside.sidebar .group-label {
+        font-size: 10px;
+        margin-bottom: 6px;
+        letter-spacing: 0.5px;
+    }
+    body aside.sidebar .select-wrapper {
+        margin-bottom: 6px;
+    }
+    body aside.sidebar .select-wrapper select {
+        font-size: 12.5px;
+        padding: 6px 10px;
+        border-radius: 6px;
+    }
+    body aside.sidebar .select-wrapper::after {
+        right: 10px;
+        font-size: 11px;
+    }
+    body aside.sidebar .nav-list li,
+    body aside.sidebar .nav-list li.nav-link-item > a {
+        font-size: 12.5px;
+        gap: 8px;
+        border-radius: 6px;
+        margin-bottom: 2px;
+    }
+    body aside.sidebar .nav-list li {
+        padding: 7px 10px;
+    }
+    body aside.sidebar .nav-list li.nav-link-item {
+        padding: 0;
+    }
+    body aside.sidebar .nav-list li.nav-link-item > a {
+        padding: 7px 10px;
+    }
+    body aside.sidebar .bullet {
+        width: 5px;
+        height: 5px;
+    }
+    body aside.sidebar .btn {
+        font-size: 12px;
+        padding: 6px 10px;
+    }
+    body aside.sidebar .sidebar-footer {
+        font-size: 11px;
+        padding-top: 10px;
+    }
+    body aside.sidebar .app-version {
+        font-size: 10px;
+    }
+    body aside.sidebar .sr-rules dl {
+        font-size: 10.5px;
+    }
+    body aside.sidebar .note-box {
+        font-size: 11px;
+    }
+    body aside.sidebar #accountWhoami {
+        font-size: 12px;
+        margin-bottom: 6px !important;
+    }
+}
+
+/* Sales Report: a clicked agent's RES and COM lines are highlighted together
+   (user, 7 Dec 2026). */
+.sr-table tr.sr-row-picked > td {
+    background: #fff4c2 !important;
+}
+.sr-table tr.sr-row-picked > td.sr-name,
+.sr-table tr.sr-row-picked > td.sr-no {
+    font-weight: 700;
+}

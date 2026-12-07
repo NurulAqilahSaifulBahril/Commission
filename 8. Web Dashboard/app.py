@@ -1973,6 +1973,32 @@ def contest_months():
         return jsonify({"months": [], "error": "Could not read the Monthly Contest workbook"}), 200
 
 
+# Finance Commission app (PWA, user 2026-12-07). The service worker has to be
+# served from the site root to look after every page, and the manifest sits
+# beside it. Neither needs a login: they hold no data.
+@app.route("/sw.js")
+def pwa_service_worker():
+    resp = send_from_directory(str(CURRENT_DIR / "static" / "pwa"), "sw.js",
+                               mimetype="application/javascript")
+    resp.headers["Cache-Control"] = "no-cache"
+    resp.headers["Service-Worker-Allowed"] = "/"
+    return resp
+
+
+@app.route("/manifest.webmanifest")
+def pwa_manifest():
+    resp = send_from_directory(str(CURRENT_DIR / "static" / "pwa"), "manifest.webmanifest",
+                               mimetype="application/manifest+json")
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+@app.route("/favicon.ico")
+def pwa_favicon():
+    return send_from_directory(str(CURRENT_DIR / "static" / "pwa"), "favicon-32.png",
+                               mimetype="image/png")
+
+
 @app.route("/static/<path:path>")
 def static_files(path):
     resp = send_from_directory(str(CURRENT_DIR / "static"), path)
@@ -2833,6 +2859,31 @@ def _build_special_case_stage(headers: list, basic_lines, nfp_by_inv_all: dict,
             if (adv_on and adv_on[:10] <= month_end) or (bal_on and bal_on <= month_end):
                 continue
         candidates.setdefault((inv, agent.lower()), ln)
+    # An earlier month's unpaid advance whose balance is still not reached by
+    # this month's end can be approved for its balance here (user, 7 Dec 2026:
+    # Aldini Holdings, advance October, still 80% paid in November). Its
+    # "Unpaid Advance" line opens the approval popup; it gets no waiting rows.
+    approve_only: set = set()
+    by_key = {}
+    for ln in basic_lines or []:
+        by_key.setdefault((str(getattr(ln, "invoice_number", "") or "").strip(),
+                           str(getattr(ln, "agent_name", "") or "").strip().lower()), ln)
+    for c in carried:
+        if c["stage"] != "advance":
+            continue
+        key = (str(c["line"].invoice_number or "").strip(),
+               str(c["line"].agent_name or "").strip().lower())
+        ln = by_key.get(key)
+        if ln is None or key in candidates:
+            continue
+        approved_for = approvals.get(key[0])
+        if approved_for is not None and approved_for < this_month:
+            continue
+        bal_on = str(getattr(ln, "pct75_date", "") or "")[:10]
+        if bal_on and bal_on <= month_end:
+            continue
+        candidates[key] = ln
+        approve_only.add(key)
     if not candidates and not carried:
         return {"headers": list(headers), "rows": [], "customers": {}}
 
@@ -3039,6 +3090,19 @@ def _build_special_case_stage(headers: list, basic_lines, nfp_by_inv_all: dict,
         if multi and not advance and adv_for is None and approved_for is None:
             advance_option = min(basic_full, build_commission_pack._line_advance_amount(ln))
             entry["advance_invoices"].append(inv)
+        # An earlier month's advance still not marked Paid: the same choice,
+        # and either one moves that advance into this month (user, 7 Dec
+        # 2026: "move all to november"). Only Advance re-dates the RM 300 to
+        # this month's Advance run; Full Commission pays it here with the
+        # balance, so nothing is deducted for it.
+        if (inv, _agent_key) in approve_only and adv_for is None and approved_for is None:
+            advance_option = min(basic_full, build_commission_pack._line_advance_amount(ln))
+            entry["advance_invoices"].append(inv)
+            entry["advance_move"] = True
+            if advance_on[:7]:
+                entry["advance_move_from"] = (
+                    f"{calendar.month_name[int(advance_on[5:7])]} {advance_on[:4]}")
+            advance = 0.0
         nfp_amt =float(getattr(nfp_row, "nfp_commission", 0) or 0) if nfp_row else 0.0
         # Paid to other people with the balance: overrides up the chain (plus
         # Gan Lai Soon's OGM cut on outsource, Safwan's own commission on an
@@ -3069,6 +3133,8 @@ def _build_special_case_stage(headers: list, basic_lines, nfp_by_inv_all: dict,
             # the real one, which wins when it came first).
             "advance_early": bool(advance) and getattr(ln, "_advance_approved", None) is not None,
         })
+        if (inv, _agent_key) in approve_only:
+            continue      # shown by its "Unpaid Advance" line instead
         for kind in ("Basic Commission", "Net Floor Price Commission"):
             row = ["-"] * len(headers)
 
@@ -9889,11 +9955,24 @@ def payout_approvals_api():
     kind = str(req.get("kind") or "full").strip().lower()
     if kind not in ("full", "advance"):
         return jsonify({"error": "kind must be 'full' or 'advance'"}), 400
+    # An earlier month's unpaid advance moved here (user, 7 Dec 2026): a full
+    # approval of it also approves the advance for this month, so the RM 300
+    # leaves its old month and is paid here with the balance.
+    move_advance = bool(req.get("move_advance")) and kind == "full"
     try:
+        adv_here = build_commission_pack.payout_advance_approvals(agent_type)
         for inv in invoices:
-            db.set_payout_approval(agent_type, inv, str(req.get("agent") or ""),
-                                   str(req.get("customer") or ""), str(year), str(month),
-                                   approved, auth.current_user()["username"], kind=kind)
+            args = (agent_type, inv, str(req.get("agent") or ""),
+                    str(req.get("customer") or ""), str(year), str(month))
+            user = auth.current_user()["username"]
+            if approved and move_advance:
+                db.set_payout_approval(*args, True, user, kind="advance")
+            db.set_payout_approval(*args, approved, user, kind=kind)
+            # Withdrawing a full approval takes a same-month advance approval
+            # with it: the pair only exists for a moved advance (an advance
+            # approved alone blocks a full approval in its month).
+            if not approved and kind == "full" and adv_here.get(inv) == (year, month):
+                db.set_payout_approval(*args, False, user, kind="advance")
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:

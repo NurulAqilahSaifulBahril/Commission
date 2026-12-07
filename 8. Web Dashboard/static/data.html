@@ -3,11 +3,21 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- Finance Commission app (PWA, 2026-12-07): installable from the browser. -->
+    <link rel="manifest" href="/manifest.webmanifest">
+    <meta name="theme-color" content="#0f1922">
+    <link rel="icon" type="image/png" href="/static/pwa/favicon-32.png">
+    <link rel="apple-touch-icon" href="/static/pwa/apple-touch-icon.png">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Commission">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black">
+    <script src="/static/pwa/register.js" defer></script>
     <title>Data — Finance Commission Dashboard</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/styles.css?v=20261204-navy-options">
+    <link rel="stylesheet" href="/static/styles.css?v=20261207-small-panel2">
     <style>
         /* Small additions specific to the data page, layered on top of styles.css */
         .data-content { display: flex; flex-direction: column; gap: 24px; }
@@ -426,8 +436,8 @@
                     <div class="card-header">
                         <h3>Net Floor Price List</h3>
                         <div style="display:flex; gap:12px;">
-                            <button class="btn btn-primary" id="nfpSyncBtn" style="display:none;">🔄 Sync from Google Sheet</button>
-                            <button class="btn btn-secondary" id="nfpUploadBtn" style="display:none;">⬆️ Upload Net Floor Price List</button>
+                            <button class="btn btn-primary" id="nfpSyncBtn" style="display:none;"><svg class="share-icon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg> Sync from Google Sheet</button>
+                            <button class="btn btn-secondary" id="nfpUploadBtn" style="display:none;"><svg class="share-icon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3"/><path d="M7.5 7.5 12 3l4.5 4.5"/><path d="M8 10.5H6.5A1.5 1.5 0 0 0 5 12v7.5A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V12a1.5 1.5 0 0 0-1.5-1.5H16"/></svg> Upload Net Floor Price List</button>
                             <button class="btn btn-secondary" id="nfpListCloseBtn">✕ Close</button>
                         </div>
                     </div>
@@ -474,7 +484,7 @@
                     <div class="card-header">
                         <h3>Basic Commission</h3>
                         <div style="display:flex; gap:10px; align-items:center;">
-                            <button class="btn btn-secondary" id="rolesReportBtn" title="Who reports to whom, from each agent's Reports To">📊 View Report</button>
+                            <button class="btn btn-secondary" id="rolesReportBtn" title="Who reports to whom, from each agent's Reports To"><svg class="share-icon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h6"/></svg> View Report</button>
                             <span class="row-count-badge" id="rolesCount">0 agents</span>
                         </div>
                     </div>
@@ -507,7 +517,7 @@
                         <label style="display:flex; align-items:center; gap:6px; font-weight:600; font-size:13px; cursor:pointer;" title="Show only rows flagged with a drift/removed/expired/mismatch warning below the Role badge.">
                             <input type="checkbox" id="rolesNeedsReviewFilter"> Needs review only
                         </label>
-                        <button class="btn btn-secondary" id="refreshPgAgentsBtn" style="font-size:12.5px; padding:6px 14px;">🔄 Refresh from Postgres</button>
+                        <button class="btn btn-secondary" id="refreshPgAgentsBtn" style="font-size:12.5px; padding:6px 14px;"><svg class="share-icon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg> Refresh from Postgres</button>
                         <span id="rolesSyncedAt" style="font-size:11.5px; color:var(--text-muted);" title="This page re-pulls the agent name list from eeAdmin when you come back to the tab and every 5 minutes while it is open. It never refreshes while the edit window is open."></span>
                         <span class="save-status" id="pgAgentsStatus"></span>
                     </div>

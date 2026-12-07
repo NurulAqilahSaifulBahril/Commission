@@ -830,6 +830,22 @@
         if (tip) tip.hidden = true;
     }
 
+    /** Clicking any line of an agent highlights all of that agent's lines
+     *  (RES and COM) in that table; clicking the same agent again clears it
+     *  (user, 7 Dec 2026). The merged NO / NAME cells sit in the first line
+     *  only, so the lines are matched by their shared data-agent-row. */
+    function highlightAgentRows(tr) {
+        const table = tr && tr.closest("table");
+        const was = tr && tr.classList.contains("sr-row-picked");
+        document.querySelectorAll(".sr-table tr.sr-row-picked")
+            .forEach(r => r.classList.remove("sr-row-picked"));
+        if (!tr || was) return;
+        const key = tr.dataset.agentRow;
+        table.querySelectorAll("tr[data-agent-row]").forEach(r => {
+            if (r.dataset.agentRow === key) r.classList.add("sr-row-picked");
+        });
+    }
+
     function agentRows(agent, no, data) {
         const lm = lastMonth(data);
         const sm = splitMonth(data);
@@ -995,7 +1011,7 @@
                     }
                 }
             }
-            return `<tr>${cells.join("")}</tr>`;
+            return `<tr data-agent-row="${escapeHtml(agent.agent)}">${cells.join("")}</tr>`;
         }).join("");
     }
 
@@ -1151,7 +1167,7 @@
                             ? `<td${span} title="${escapeHtml(fromOct)}" style="color:#DC2626; font-weight:600;">Refund RM ${fmtRM(ft.refund_rm)}</td>`
                             : `<td class="numeric sr-short"${span} title="${escapeHtml(fromOct)}">${fmtRM(a.refund_balance)}</td>`);
                 }
-                return `<tr>${cells.join("")}</tr>`;
+                return `<tr data-agent-row="${escapeHtml(a.agent)}">${cells.join("")}</tr>`;
             }).join("");
         }).join("");
         const sum = f => rows.reduce((t, a) => t + (f(a) || 0), 0);
@@ -1871,6 +1887,7 @@
         sectionsBox.addEventListener("click", (e) => {
             const cell = e.target.closest("td[data-ep], td[data-pop]");
             if (cell) showEpPopup(cell);
+            highlightAgentRows(e.target.closest("tr[data-agent-row]"));
         });
         const epModal = document.getElementById("srEpModal");
         document.getElementById("srEpClose").addEventListener("click", hideEpPopup);

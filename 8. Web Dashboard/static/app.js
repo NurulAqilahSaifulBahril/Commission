@@ -766,7 +766,7 @@ document.addEventListener("DOMContentLoaded", () => {
             syncDataBtn.addEventListener("click", async () => {
                 syncDataBtn.disabled = true;
                 const originalText = syncDataBtn.innerHTML;
-                syncDataBtn.innerHTML = `<span class="icon">⌛</span> Syncing...`;
+                syncDataBtn.innerHTML = originalText.replace("Sync Data", "Syncing...");
                 showLoader(true);
                 
                 try {
@@ -3488,11 +3488,20 @@ modalPackageType.value = defaults.pkg || "-";
                     <input type="radio" name="payoutApprovalKind" value="${value}" ${kind === value ? "checked" : ""} style="margin-top:2px;">
                     <span><strong>${title}</strong>${detail ? `<br><span style="font-size:11.5px;color:var(--text-muted);">${detail}</span>` : ""}</span>
                 </label>`;
+            // An earlier month's advance never marked Paid moves here either
+            // way (user, 7 Dec 2026: "move all to november").
+            const from = entry.advance_move_from || "an earlier month";
             choice = `
                 <p class="status-text" style="margin:0 0 8px;font-weight:600;">
-                    This customer's deposit has not reached the advance yet. Choose which to approve?</p>
-                ${option("advance", "Only Advance (RM 300)", `Pay out advance ${formatRM(advParts.total)} only; balance will be paid when completed`)}
-                ${option("full", "Full Commission", `Pay out full commission ${formatRM(fullParts.total)}`)}
+                    ${entry.advance_move
+                        ? `This customer's ${escapeHtml(from)} advance is not marked Paid yet. Choose which to approve?`
+                        : "This customer's deposit has not reached the advance yet. Choose which to approve?"}</p>
+                ${option("advance", "Only Advance (RM 300)", entry.advance_move
+                    ? `Move the ${escapeHtml(from)} advance ${formatRM(advParts.total)} to ${escapeHtml(period)}; balance will be paid when completed`
+                    : `Pay out advance ${formatRM(advParts.total)} only; balance will be paid when completed`)}
+                ${option("full", "Full Commission", entry.advance_move
+                    ? `Pay out full commission ${formatRM(fullParts.total)} in ${escapeHtml(period)}, the ${escapeHtml(from)} advance included`
+                    : `Pay out full commission ${formatRM(fullParts.total)}`)}
                 <div style="height:8px;"></div>`;
         }
 
@@ -3666,6 +3675,8 @@ modalPackageType.value = defaults.pkg || "-";
                     customer: entry.customer,
                     approved: approving,
                     kind,
+                    // Full approval of a moved advance approves the advance too.
+                    move_advance: approving && !!entry.advance_move,
                 }),
             });
             const body = await res.json().catch(() => ({}));
@@ -4239,6 +4250,7 @@ modalPackageType.value = defaults.pkg || "-";
     }
 
     let commCalcTooltipEl = null;
+    let commCalcTooltipClosedAt = 0;
     function getOrCreateCommCalcTooltip() {
         if (!commCalcTooltipEl) {
             commCalcTooltipEl = document.getElementById("commCalcTooltip");
@@ -4247,6 +4259,17 @@ modalPackageType.value = defaults.pkg || "-";
                 commCalcTooltipEl.id = "commCalcTooltip";
                 commCalcTooltipEl.className = "comm-calc-tooltip";
                 document.body.appendChild(commCalcTooltipEl);
+                // The phone panel's ×; a tap inside the panel stays there.
+                commCalcTooltipEl.addEventListener("click", (ev) => {
+                    ev.stopPropagation();
+                    if (ev.target.closest(".tooltip-close")) {
+                        ev.preventDefault();
+                        commCalcTooltipEl.classList.remove("visible");
+                        // The cell under the × can be "entered" by the same tap
+                        // once the panel is gone; that must not reopen it.
+                        commCalcTooltipClosedAt = Date.now();
+                    }
+                });
             }
         }
         return commCalcTooltipEl;
@@ -4380,12 +4403,18 @@ modalPackageType.value = defaults.pkg || "-";
     function showCommCalcTooltip(e, info) {
         const el = getOrCreateCommCalcTooltip();
         if (!el || !info) return;
+        if (Date.now() - commCalcTooltipClosedAt < 600) return;
         const safeTitle = escapeHtml(info.title);
         const safeFormula = escapeHtml(info.formula);
         // `preformula` is raw HTML placed above the formula line -- the payment
         // milestone dates sit there so they read before the calculation they
         // gate, rather than being buried under it.
+        // Phones (user, 2026-12-07): no hover there, so a tap opens the box
+        // as a panel across the bottom of the screen with an × to close it.
+        const touch = isTouchTooltip();
+        el.classList.toggle("touch", touch);
         el.innerHTML = `
+            ${touch ? '<button type="button" class="tooltip-close" aria-label="Close">&times;</button>' : ""}
             <div class="tooltip-header">${safeTitle}</div>
             ${info.preformula ? `<div class="tooltip-subtext">${info.preformula}</div>` : ""}
             ${info.formula ? `<div class="tooltip-formula">${safeFormula}</div>` : ""}
@@ -4395,9 +4424,14 @@ modalPackageType.value = defaults.pkg || "-";
         moveCommCalcTooltip(e);
     }
 
+    function isTouchTooltip() {
+        return !!(window.matchMedia && window.matchMedia("(hover: none)").matches);
+    }
+
     function moveCommCalcTooltip(e) {
         const el = getOrCreateCommCalcTooltip();
         if (!el) return;
+        if (el.classList.contains("touch")) return;   // placed by CSS
         const mouseX = e.clientX || e.pageX || 0;
         const mouseY = e.clientY || e.pageY || 0;
         const x = Math.min(mouseX + 15, window.innerWidth - 450);
@@ -4406,8 +4440,11 @@ modalPackageType.value = defaults.pkg || "-";
         el.style.top = `${Math.max(10, y)}px`;
     }
 
-    function hideCommCalcTooltip() {
+    function hideCommCalcTooltip(ev) {
         const el = getOrCreateCommCalcTooltip();
+        // On a phone the panel stays until its × is tapped: the tap's own
+        // mouseleave would close it and let the cell under the × reopen it.
+        if (el && ev && ev.type === "mouseleave" && el.classList.contains("touch")) return;
         if (el) el.classList.remove("visible");
     }
 
@@ -5484,6 +5521,10 @@ modalPackageType.value = defaults.pkg || "-";
         }
         updateHeaders();
         updateNoteBox();
+        // No Download Report on Production Bonus (user, 2026-12-07); the PDF
+        // and Excel downloads stay.
+        const reportBtn = document.getElementById("downloadPdfBtn");
+        if (reportBtn) reportBtn.classList.toggle("section-hidden", state.activeSection === "production_bonus");
 
 
         if (rm300FilterGroup) {
@@ -6801,7 +6842,7 @@ modalPackageType.value = defaults.pkg || "-";
         td.addEventListener("mousemove", (e) => { if (td._anpLastEvent) td._anpLastEvent(e); place(e); });
         td.addEventListener("mouseleave", () => {
             inside = false;
-            hideCommCalcTooltip();
+            hideCommCalcTooltip({ type: "mouseleave" });
             getOrCreateCommCalcTooltip().style.maxWidth = "";
         });
     }
@@ -8041,7 +8082,7 @@ modalPackageType.value = defaults.pkg || "-";
                         });
                         td.addEventListener("mousemove", placeWideTooltip);
                         td.addEventListener("mouseleave", () => {
-                            hideCommCalcTooltip();
+                            hideCommCalcTooltip({ type: "mouseleave" });
                             getOrCreateCommCalcTooltip().style.maxWidth = "";
                             getOrCreateCommCalcTooltip().style.width = "";
                         });
@@ -8123,7 +8164,7 @@ modalPackageType.value = defaults.pkg || "-";
                     });
                     td.addEventListener("mousemove", placeWideTooltip);
                     td.addEventListener("mouseleave", () => {
-                        hideCommCalcTooltip();
+                        hideCommCalcTooltip({ type: "mouseleave" });
                         getOrCreateCommCalcTooltip().style.maxWidth = "";
                         getOrCreateCommCalcTooltip().style.width = "";
                     });

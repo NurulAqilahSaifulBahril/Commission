@@ -2488,7 +2488,10 @@ def apply_payout_approvals(basic_lines: list, nfp_rows: list, nfp_by_inv_all: di
         if adv is not None and adv[0] == year and _is_new_policy_line(ln):
             adv_on = month_end(*adv)
             natural = advance_recognized_date(ln)
-            if not natural or natural > adv_on:
+            # Earlier: a deposit short of the trigger released early. Later:
+            # an earlier month's advance never marked Paid, moved into the
+            # approval month (user, 7 Dec 2026: Aldini Holdings, Oct -> Nov).
+            if not natural or natural > adv_on or natural[:7] < adv_on[:7]:
                 ln = _replace_line(ln, pct5_date=adv_on, pct5_created=adv_on)
                 ln._advance_approved = adv
         hit = approval_for(getattr(ln, "invoice_number", ""))

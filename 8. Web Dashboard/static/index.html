@@ -3,12 +3,22 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- Finance Commission app (PWA, 2026-12-07): installable from the browser. -->
+    <link rel="manifest" href="/manifest.webmanifest">
+    <meta name="theme-color" content="#0f1922">
+    <link rel="icon" type="image/png" href="/static/pwa/favicon-32.png">
+    <link rel="apple-touch-icon" href="/static/pwa/apple-touch-icon.png">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Commission">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black">
+    <script src="/static/pwa/register.js" defer></script>
     <title>Finance Commission Dashboard</title>
     <!-- Modern Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/styles.css?v=20261204-navy-options">
+    <link rel="stylesheet" href="/static/styles.css?v=20261207-small-panel2">
 </head>
 <body class="report-page">
     <div class="app-container">
@@ -120,16 +130,16 @@
                 <div id="viewModeToggle"></div>
                 <div class="header-actions">
                     <button id="syncDataBtn" class="btn btn-secondary">
-                        <span class="icon">🔄</span> Sync Data
+                        <svg class="share-icon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg> Sync Data
                     </button>
                     <button id="downloadPdfBtn" class="btn btn-secondary">
-                        <span class="icon">📄</span> Download Report
+                        <svg class="share-icon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h6"/></svg> Download Report
                     </button>
                     <button id="downloadTablesPdfBtn" class="btn btn-secondary">
-                        <span class="icon">📄</span> Download PDF
+                        <svg class="share-icon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M8 10.5H6.5A1.5 1.5 0 0 0 5 12v7.5A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V12a1.5 1.5 0 0 0-1.5-1.5H16"/></svg> Download PDF
                     </button>
                     <button id="downloadExcelBtn" class="btn btn-primary">
-                        <span class="icon">📊</span> Download Excel
+                        <svg class="share-icon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16M4 15h16M10 4v16"/></svg> Download Excel
                     </button>
                 </div>
                 </div>
@@ -538,7 +548,7 @@
                 <div style="display: flex; align-items: center; gap: 12px;">
                     <h3 style="margin: 0; font-size: 15px; color: #0f172a; font-weight: 700;" id="slipModalTitle">Monthly Commission Slip</h3>
                     <button id="printSlipBtn" class="btn btn-primary" style="padding: 5px 14px; font-size: 12.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px;">
-                        <span>🖨️ Print / Save PDF</span>
+                        <svg class="share-icon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 8V3h10v5"/><rect x="3" y="8" width="18" height="9" rx="2"/><path d="M7 14h10v7H7z"/></svg><span>Print / Save PDF</span>
                     </button>
                 </div>
                 <button id="closeSlipModalBtn" class="btn-close">&times;</button>
@@ -629,7 +639,7 @@
             </div>
             <div class="modal-footer">
                 <button id="pdfDownloadBtn" class="btn btn-primary">
-                    <span class="icon">⬇️</span> Download Report
+                    <svg class="share-icon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M8 10.5H6.5A1.5 1.5 0 0 0 5 12v7.5A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V12a1.5 1.5 0 0 0-1.5-1.5H16"/></svg> Download Report
                 </button>
                 <button id="pdfCloseBtn" class="btn btn-secondary">Close</button>
             </div>
@@ -686,7 +696,7 @@
         </div>
     </div>
 
-    <script src="/static/app.js?v=20261207-balance-paid"></script>
+    <script src="/static/app.js?v=20261207-line-icons"></script>
     <script src="/static/updater.js?v=20260923-adminonly"></script>
     <script src="/static/sidebar_toggle.js?v=20261014-2"></script>
     <script src="/static/view_mode.js?v=20261021-title-align"></script>
