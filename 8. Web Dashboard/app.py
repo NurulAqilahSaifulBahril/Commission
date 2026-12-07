@@ -2793,8 +2793,13 @@ def _build_special_case_stage(headers: list, basic_lines, nfp_by_inv_all: dict,
     # An advance approved early is the invoice's advance from its month on, so
     # the lines are read with those re-dated (full approvals are not applied:
     # this list shows what a full approval WOULD pay).
+    all_lines = basic_lines
     basic_lines = build_commission_pack.apply_payout_approvals(
         basic_lines, [], {}, year, agent_type, approvals={})[0]
+    # Advances and balances that fell due in an earlier month (July on) and
+    # are still not marked Paid on that month's Advance RM300 / Balance
+    # Payout table (user, 7 Dec 2026). Listed for follow-up, never ticked.
+    carried = _unpaid_earlier_payouts(all_lines, year, month, agent_type)
 
     # One line per invoice and agent. Safwan's own block is dropped from the
     # month table (remove_agent_block), so it is dropped here too.
@@ -2828,7 +2833,7 @@ def _build_special_case_stage(headers: list, basic_lines, nfp_by_inv_all: dict,
             if (adv_on and adv_on[:10] <= month_end) or (bal_on and bal_on <= month_end):
                 continue
         candidates.setdefault((inv, agent.lower()), ln)
-    if not candidates:
+    if not candidates and not carried:
         return {"headers": list(headers), "rows": [], "customers": {}}
 
     # What each invoice had been paid by the month's end, not today: the line's
@@ -2842,8 +2847,9 @@ def _build_special_case_stage(headers: list, basic_lines, nfp_by_inv_all: dict,
         from basic_commission_rates import MILESTONE_PAYMENT_EXCLUSIONS as _excl
     except Exception:
         _excl = "101334, 104412, 101333, 104413, 4899"
-    invs = sorted({inv for inv, _ in candidates})
-    inv_list = ", ".join("'" + inv.replace("'", "''") + "'" for inv in invs)
+    invs = sorted({inv for inv, _ in candidates}
+                  | {str(c["line"].invoice_number or "").strip() for c in carried})
+    inv_list = ", ".join("'" + inv.replace("'", "''") + "'" for inv in invs) or "''"
     try:
         pay_rows = _pg_query(f"""
             SELECT TRIM(i.invoice_number) AS inv, i.bubble_id, i.total_amount,
@@ -3124,7 +3130,147 @@ def _build_special_case_stage(headers: list, basic_lines, nfp_by_inv_all: dict,
             put("sales", rm(ln.sales_price))
             put("comm", kind)
             rows.append(row)
-    return {"headers": list(headers), "rows": rows, "customers": customers}
+
+    # Earlier months' payouts still unpaid: shown with what that payout pays
+    # and the month/stage it belongs to, so Finance can pay and mark it there.
+    carried_rows = []
+    for c in carried:
+        ln, stage, (py, pm) = c["line"], c["stage"], c["month"]
+        inv = str(ln.invoice_number or "").strip()
+        agent_title = build_commission_pack.to_title_case(ln.agent_name)
+        customer_title = build_commission_pack.to_title_case(ln.customer_name)
+        versions = paid_by_inv.get(inv) or []
+        line_total = float(getattr(ln, "total_amount", 0) or 0)
+        match = [v for v in versions if line_total and abs(v[0] - line_total) < 0.01]
+        total = max(match or versions, key=lambda v: v[1])[0] if (match or versions) else line_total
+        nfp_row = (nfp_by_inv_all or {}).get(inv)
+        full = getattr(ln, "full_commission", None)
+        basic_full = float(full if full is not None else ln.basic_commission or 0)
+        adv_amt = min(basic_full, build_commission_pack._line_advance_amount(ln)) if c["advanced"] else 0.0
+        label = f"Unpaid {'Advance' if stage == 'advance' else 'Balance'} - {calendar.month_name[pm]} {py}"
+        kinds = ("Basic Commission",) if stage == "advance" else (
+            "Basic Commission", "Net Floor Price Commission")
+        for kind in kinds:
+            row = ["-"] * len(headers)
+
+            def put(key, value):
+                if cols[key] != -1:
+                    row[cols[key]] = value
+
+            put("agent", agent_title)
+            put("customer", customer_title)
+            if kind == "Basic Commission":
+                if stage == "advance":
+                    put("price", rm(adv_amt))
+                    put("rm300", label)
+                    put("milestone", str(getattr(ln, "pct75_date", "") or "")[:10] or "pending")
+                    put("adv_date", str(getattr(ln, "pct5_date", "") or "")[:10] or "-")
+                else:
+                    put("price", rm(basic_full - adv_amt))
+                    put("rm300", "-")
+                    put("milestone", label)
+                    put("adv_deducted", f"{adv_amt:,.2f}" if adv_amt else "-")
+                    put("override", build_commission_pack.format_other_commission_for_customer(
+                        line_overrides(ln)))
+                    ref_name, ref_fee = line_referral(ln, agent_title, customer_title)
+                    put("ref_name", ref_name)
+                    put("ref_fee", rm(ref_fee))
+                put("rate", build_commission_pack._basic_line_rate_label(ln) or "-")
+            else:
+                put("price", rm(getattr(nfp_row, "nfp_commission", 0) if nfp_row else 0))
+                put("rm300", "-")
+                put("milestone", label)
+            put("inv_date", str(ln.invoice_date or "")[:10] or "-")
+            put("first_pay", str(ln.first_payment_date or "")[:10] or "-")
+            put("pkg", str(getattr(ln, "package", "") or "-"))
+            put("system", rm(total))
+            put("nfp", rm(getattr(nfp_row, "net_floor_price", 0) if nfp_row else 0))
+            put("sales", rm(ln.sales_price))
+            put("comm", kind)
+            carried_rows.append(row)
+
+    if carried_rows:
+        # One block per agent: the waiting customers first, then the unpaid
+        # ones, the agent named on the block's first row only.
+        ai = cols["agent"]
+        tagged, cur = [], ""
+        for r in rows:
+            if ai != -1 and r[ai] not in ("", "-"):
+                cur = r[ai]
+            tagged.append((cur, r))
+        tagged += [(r[ai] if ai != -1 else "", r) for r in carried_rows]
+        tagged.sort(key=lambda t: str(t[0]).lower())
+        rows, last = [], None
+        for agent_name, r in tagged:
+            if ai != -1:
+                r[ai] = agent_name if agent_name != last else ""
+            last = agent_name
+            rows.append(r)
+    return {"headers": list(headers), "rows": rows, "customers": customers,
+            "unpaid_count": len(carried)}
+
+
+def _unpaid_earlier_payouts(basic_lines, year: int, month: int, agent_type: str) -> list:
+    """Advance RM300 and Balance payouts that fell due in an earlier month of
+    `year` (July on, where the Payout Stage and its Paid column exist) and
+    whose agent is still not marked on that month's table: no Paid, Paid in
+    Advance or Clawback mark (user, 7 Dec 2026). Approvals apply, so a case
+    approved for a month is due in that month.
+
+    Returns [{"line", "stage": "advance"|"balance", "month": (y, m),
+    "advanced": bool}], sorted by agent, customer, month."""
+    lines = build_commission_pack.apply_payout_approvals(
+        basic_lines, [], {}, year, agent_type)[0]
+    year, month = int(year), int(month)
+    marks: dict = {}
+
+    def marked(stage: str, m: int, keys: set) -> bool:
+        if (stage, m) not in marks:
+            try:
+                marks[(stage, m)] = set(db.list_payout_paid(year, m, stage))
+            except Exception:
+                marks[(stage, m)] = None
+        got = marks[(stage, m)]
+        # Marks unreadable: list nothing rather than everything.
+        return True if got is None else bool(keys & got)
+
+    try:
+        display = _rates_module().get_agent_display_name
+    except Exception:
+        display = None
+    out = []
+    for ln in lines or []:
+        agent = str(getattr(ln, "agent_name", "") or "").strip()
+        if not agent or "safwan" in agent.lower():
+            continue
+        title = build_commission_pack.to_title_case(agent)
+        keys = {db._paid_agent_key(agent), db._paid_agent_key(title)}
+        if display:
+            try:
+                keys.add(db._paid_agent_key(display(title) or title))
+            except Exception:
+                pass
+        keys.discard("")
+
+        def due(d: str):
+            d = str(d or "")[:10]
+            if len(d) < 7 or not d[:4].isdigit():
+                return None
+            y, m = int(d[:4]), int(d[5:7])
+            return (y, m) if y == year and 7 <= m < month else None
+
+        multi = build_commission_pack._is_new_policy_line(ln)
+        advanced = (multi and bool(build_commission_pack.advance_recognized_date(ln))
+                    and not build_commission_pack._advance_same_day_as_balance(ln))
+        adv_m = due(build_commission_pack.advance_recognized_date(ln)) if advanced else None
+        bal_m = due(getattr(ln, "pct75_date", ""))
+        if adv_m and not marked("advance", adv_m[1], keys):
+            out.append({"line": ln, "stage": "advance", "month": adv_m, "advanced": True})
+        if bal_m and not marked("balance", bal_m[1], keys):
+            out.append({"line": ln, "stage": "balance", "month": bal_m, "advanced": advanced})
+    out.sort(key=lambda c: (str(c["line"].agent_name).lower(),
+                            str(c["line"].customer_name).lower(), c["month"], c["stage"]))
+    return out
 
 
 def _special_case_stage_or_empty(headers, basic_lines, nfp_by_inv_all, year, month,
@@ -8176,6 +8322,7 @@ def _sync_data_page_rules() -> None:
         if now - _rules_fingerprint["checked"] < _RULES_CHECK_SECONDS:
             return
         _rules_fingerprint["checked"] = now
+    _sync_payout_paid_marks()
     try:
         current = _data_page_rules_fingerprint()
     except Exception:
@@ -8200,6 +8347,39 @@ def _sync_data_page_rules() -> None:
         except Exception:
             pass
         clear_commission_cache()
+
+
+_paid_marks_fp = {"value": None}
+
+
+def _drop_commission_responses(bump: bool = True) -> None:
+    """Forget the built month responses only (not the bundles): their Special
+    Case list reads the Advance / Balance Paid marks. `bump` False keeps an
+    open page from reloading while someone is marking agents on it."""
+    with _disk_cache_lock:
+        for k in [k for k in _data_cache
+                  if isinstance(k, tuple) and len(k) == 4 and k[0] == "commission_response"]:
+            del _data_cache[k]
+    if bump:
+        _bump_data_version()
+
+
+def _sync_payout_paid_marks(baseline_only: bool = False) -> None:
+    """A Paid mark saved on another server changes this server's Special Case
+    lists (unpaid earlier payouts); drop the built responses when they move."""
+    try:
+        with db._connect() as conn:
+            row = conn.execute(
+                """SELECT COUNT(*) AS n, MAX(paid_at) AS t,
+                          COUNT(*) FILTER (WHERE status = 'paid') AS p
+                     FROM payout_paid_marks
+                    WHERE stage IN ('advance', 'balance')""").fetchone()
+        current = (str(row["n"]), str(row["t"]), str(row["p"]))
+    except Exception:
+        return
+    previous, _paid_marks_fp["value"] = _paid_marks_fp["value"], current
+    if previous is not None and previous != current and not baseline_only:
+        _drop_commission_responses()
 
 
 def _note_rules_saved_here() -> None:
@@ -9594,6 +9774,10 @@ def payout_paid_api():
         status_val = payload.get("status") if "status" in payload else bool(payload.get("paid"))
         saved = db.save_payout_paid(year, month, str(payload.get("stage") or ""),
                                     agent, status_val, user["username"])
+        if str(payload.get("stage") or "") in ("advance", "balance"):
+            # Later months' Special Case lists the unmarked ones.
+            _drop_commission_responses(bump=False)
+            _sync_payout_paid_marks(baseline_only=True)
         return jsonify({"status": "success", "agent": agent, "mark": saved})
     except ValueError as e:
         return jsonify({"error": str(e)}), 400

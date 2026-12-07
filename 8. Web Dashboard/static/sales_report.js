@@ -1234,7 +1234,19 @@
 
         sectionsBox.innerHTML = chunks.join("");
         applyHiddenColumns();
+        syncStickyHeads();
     }
+
+    // Phone view (user, 2026-12-07): each table box fits the screen and
+    // scrolls inside, its two header rows pinned. The second row sits just
+    // under the first, so each table records the first row's height.
+    function syncStickyHeads() {
+        document.querySelectorAll(".sr-block table").forEach(t => {
+            const first = t.tHead && t.tHead.rows[0];
+            if (first) t.style.setProperty("--sr-head1", `${Math.max(0, Math.floor(first.getBoundingClientRect().height) - 1)}px`);
+        });
+    }
+    window.addEventListener("resize", () => syncStickyHeads());
 
     // ── Hide / unhide columns, as in Excel (user, 29 Oct 2026) ──────────────
     // Right-click a header to hide its column (a group header such as JAN

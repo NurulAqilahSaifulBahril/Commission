@@ -5023,8 +5023,11 @@ modalPackageType.value = defaults.pkg || "-";
             trHead.appendChild(th);
         });
         // Paid / Unpaid button per agent, before Action, on the Advance RM300
-        // stage only (user, 2026-12-01).
-        const showPaid = stageTitle === "Advance RM300";
+        // (user, 2026-12-01) and Balance Payout (user, 2026-12-07) stages. An
+        // agent left unmarked shows up in later months' Special Case.
+        const paidStageKey = stageTitle === "Advance RM300" ? "advance"
+            : stageTitle === "Balance Payout" ? "balance" : "";
+        const showPaid = !!paidStageKey;
         if (showPaid) {
             const thPaid = document.createElement("th");
             thPaid.textContent = "Paid";
@@ -5032,7 +5035,7 @@ modalPackageType.value = defaults.pkg || "-";
             thPaid.style.width = "145px";
             thPaid.title = "Select payout status (Unpaid, Paid, Clawback, Clawback Collected).";
             trHead.appendChild(thPaid);
-            loadPayoutPaid("advance");
+            loadPayoutPaid(paidStageKey);
         }
         const thAction = document.createElement("th");
         // Basic & NFP calls it Slip: all it holds is the Commission Slip
@@ -5263,7 +5266,7 @@ modalPackageType.value = defaults.pkg || "-";
                 const paidName = String(fullAgentNames[ri] || "");
                 const paidKey = paidName.toLowerCase().split(/\s+/).filter(Boolean).join(" ");
                 if (paidKey && !/total|summary|grand/.test(paidKey)) {
-                    tdPaid.appendChild(createPayoutPaidSelect(paidName, "advance"));
+                    tdPaid.appendChild(createPayoutPaidSelect(paidName, paidStageKey));
                 } else {
                     tdPaid.textContent = "-";
                 }
