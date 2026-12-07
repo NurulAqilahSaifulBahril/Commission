@@ -5015,3 +5015,107 @@ body.lb-public .main-content {
         height: 19px;
     }
 }
+
+/* Touch screens (user, 2026-12-07): a phone has no hover, so iPhone left a
+   panel's explanation open after any tap or scroll that touched it. There
+   the box opens only from its (i) icon and closes on the next tap
+   (overview.js, tip-open). */
+@media (hover: none) {
+    .has-calc:hover > .calc-tip,
+    .has-calc:focus-within > .calc-tip {
+        opacity: 0;
+        visibility: hidden;
+    }
+    .has-calc.tip-open > .calc-tip {
+        opacity: 1;
+        visibility: visible;
+        transform: translateY(0);
+    }
+    .has-calc.tip-open {
+        z-index: 30;
+    }
+    .has-calc .calc-i {
+        display: inline-block;
+        padding: 4px 6px;
+        margin: -4px -6px;
+        cursor: pointer;
+    }
+}
+
+/* Sales Report on a phone (user, 2026-12-07): Sync Data, Export CSV and
+   Download PDF as icons only, side by side on the title's row, like the
+   Sales Leaderboard; and the five summary cards only as tall as their text
+   (iPhone stretched the row to the page's height). */
+@media (max-width: 600px) {
+    .sr-main .header-actions {
+        flex-direction: row;
+        align-items: center;
+        gap: 8px;
+    }
+    .sr-main .header-actions .btn {
+        width: 38px;
+        height: 38px;
+        min-width: 38px;
+        padding: 0;
+        border-radius: 10px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0;
+    }
+    .sr-main .header-actions .btn[hidden] {
+        display: none;
+    }
+    .sr-main .header-actions .btn-label {
+        display: none;
+    }
+    .sr-main .header-actions .share-icon {
+        width: 19px;
+        height: 19px;
+    }
+    .sr-main #srCards.metrics-row {
+        flex: 0 0 auto;
+        height: auto;
+        align-content: start;
+        grid-auto-rows: auto;
+    }
+    .sr-main #srCards > .metric-card {
+        height: auto;
+        min-height: 0;
+    }
+}
+
+/* Shared leaderboard link (user, 2026-12-07): the logo sits to the left of
+   the title, and the year / month filter boxes are gone (the link always
+   shows the year to date). */
+.lb-public-title {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+.lb-public-title .lb-public-logo {
+    margin-bottom: 0;
+    flex: 0 0 auto;
+}
+.lb-public-heading {
+    min-width: 0;
+}
+.lb-public-select[hidden] {
+    display: none !important;
+}
+@media (max-width: 600px) {
+    body.lb-public .overview-main .content-header {
+        flex-wrap: nowrap;
+        align-items: center;
+        justify-content: space-between;
+        padding-left: 0;
+    }
+    body.lb-public .lb-public-title .lb-public-logo {
+        height: 30px;
+    }
+    body.lb-public .overview-main .header-actions {
+        flex: 0 0 auto;
+        margin-left: auto;
+    }
+}

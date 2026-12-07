@@ -116,8 +116,22 @@
             panel.appendChild(tip);
             const h3 = panel.querySelector("h3");
             if (h3 && !h3.querySelector(".calc-i")) {
-                h3.insertAdjacentHTML("beforeend", ' <span class="calc-i" aria-hidden="true">ⓘ</span>');
+                h3.insertAdjacentHTML("beforeend", ' <span class="calc-i" aria-hidden="true" title="What is this?">ⓘ</span>');
             }
+        });
+    }
+
+    /** Touch screens: a panel's explanation opens from its (i) icon and
+     *  closes on the next tap anywhere (user, 2026-12-07). Mouse users keep
+     *  the hover box. */
+    function bindTouchTips() {
+        if (!window.matchMedia || !window.matchMedia("(hover: none)").matches) return;
+        document.addEventListener("click", (e) => {
+            const icon = e.target.closest && e.target.closest(".calc-i");
+            const owner = icon && icon.closest(".has-calc");
+            const wasOpen = owner && owner.classList.contains("tip-open");
+            document.querySelectorAll(".has-calc.tip-open").forEach(el => el.classList.remove("tip-open"));
+            if (owner && !wasOpen) owner.classList.add("tip-open");
         });
     }
 
@@ -128,7 +142,7 @@
         const calc = CALC_TIPS[label];
         return `<div class="card metric-card${calc ? " has-calc" : ""}">
             <div class="metric-details">
-                <span class="metric-label">${escapeHtml(label)}${calc ? ' <span class="calc-i" aria-hidden="true">ⓘ</span>' : ""}</span>
+                <span class="metric-label">${escapeHtml(label)}${calc ? ' <span class="calc-i" aria-hidden="true" title="What is this?">ⓘ</span>' : ""}</span>
                 <span class="metric-value">${escapeHtml(value)}</span>
                 ${deltaHtml}
             </div>
@@ -583,6 +597,7 @@
         yearSelect.addEventListener("change", () => { state.year = yearSelect.value; loadOverview(); });
         monthSelect.addEventListener("change", () => { state.month = monthSelect.value; loadOverview(); });
         attachPanelTips();
+        bindTouchTips();
         const pdfBtn = document.getElementById("lbExportPdf");
         if (pdfBtn) pdfBtn.addEventListener("click", exportPdf);
 

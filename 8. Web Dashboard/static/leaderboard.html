@@ -11,28 +11,29 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/styles.css?v=20261207-lb-phone-icons">
+    <link rel="stylesheet" href="/static/styles.css?v=20261207-lb-public-logo">
 </head>
 <body class="report-page lb-public">
     <div class="app-container">
 
         <main class="main-content overview-main">
             <header class="content-header">
-                <div class="header-title">
+                <div class="header-title lb-public-title">
+                    <!-- Logo to the left of the title (user, 2026-12-07). -->
                     <img src="/static/logo.jpg" alt="Eternalgy" class="lb-public-logo">
-                    <!-- Title + period subtitle (user, 4 Dec 2026): "2026 Sales
-                         Leaderboard" replaces "Overview"; the period under it. -->
-                    <h1 id="overviewTitle" class="section-title-header">2026 Sales Leaderboard</h1>
-                    <p id="overviewPeriod">January – December 2026</p>
+                    <div class="lb-public-heading">
+                        <h1 id="overviewTitle" class="section-title-header">2026 Sales Leaderboard</h1>
+                        <p id="overviewPeriod">January – December 2026</p>
+                    </div>
                 </div>
                 <!-- Sales Report / Commission Report links replaced by Export
                      PDF (user, 4 Dec 2026): the leaderboard on screen as a PDF,
                      for the chosen year and period. -->
                 <div class="header-actions lb-public-actions">
-                    <div class="select-wrapper lb-public-select"><select id="yearSelect">
+                    <div class="select-wrapper lb-public-select" hidden><select id="yearSelect">
                         <option value="2026" selected>Year 2026</option>
                     </select></div>
-                    <div class="select-wrapper lb-public-select"><select id="monthSelect">
+                    <div class="select-wrapper lb-public-select" hidden><select id="monthSelect">
                         <option value="0" selected>All months (year to date)</option>
                         <option value="1">January 2026</option>
                         <option value="2">February 2026</option>
@@ -177,6 +178,6 @@
         </main>
     </div>
 
-    <script src="/static/overview.js?v=20261207-icons"></script>
+    <script src="/static/overview.js?v=20261207-touch-tips"></script>
 </body>
 </html>

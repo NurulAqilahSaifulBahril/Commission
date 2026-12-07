@@ -1544,7 +1544,7 @@
         const label = btn ? btn.innerHTML : "";
         if (btn) {
             btn.disabled = true;
-            btn.innerHTML = '<span class="icon">⏳</span> Building PDF…';
+            btn.innerHTML = '<span class="icon">⏳</span><span class="btn-label"> Building PDF…</span>';
         }
         try {
             // Hidden columns by position, with the column count they were read
@@ -1709,7 +1709,7 @@
         const btn = document.getElementById("srSync");
         const original = btn.innerHTML;
         btn.disabled = true;
-        btn.innerHTML = `<span class="icon">⌛</span> Syncing…`;
+        btn.innerHTML = `<span class="icon">⌛</span><span class="btn-label"> Syncing…</span>`;
         setBusy(true);
         try {
             const before = await (await fetch("/api/data-version", { cache: "no-store" })).json();
