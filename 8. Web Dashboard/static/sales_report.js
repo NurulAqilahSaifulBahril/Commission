@@ -343,7 +343,7 @@
                 <th rowspan="2" class="sr-name">NAME</th>
                 <th rowspan="2">TYPE</th>
                 ${monthCols.join("")}
-                <th rowspan="2" title="Cash received against this agent's invoices in the period shown. Sales are counted when invoiced, so this is how much of that has actually been paid.">COLLECTED<br>PAYMENT</th>
+                <th rowspan="2" title="Cash received this report year through the selected month, on invoices from any year. Credited to the agent linked to each invoice.">COLLECTED<br>PAYMENT</th>
                 <th colspan="2" class="sr-col-total">TOTAL</th>
                 <th colspan="2" class="sr-col-acc">ACC</th>
                 ${showCampaign(data) ? `<th colspan="4" title="Cases invoiced in the ${escapeHtml(campaignLabel(data))} window, and those sales with the multiplier applied. Every third case adds another half point per ringgit, so 3 cases pay 1.5x the window's sales and 6 pay 2x. The after-1/1/26 pair is empty because nothing available identifies a case's vintage.">MAY MULTIPLIER POINT ${escapeHtml(campaignLabel(data))}</th>` : ""}
@@ -395,18 +395,21 @@
      *  hover; clicking opens the full list in a popup that can scroll (user,
      *  1 Dec 2026). `groups` is [{label, type, custs}] -- one per NOC cell, so
      *  the cases are exactly the ones the row counts. */
-    function collectedAttrs(agentName, total, groups) {
-        const cases = [];
-        groups.forEach(g => (g.custs || []).filter(Boolean).forEach(c =>
-            cases.push({ ...c, mo: g.label, ty: g.type, ord: g.ord })));
+    function collectedAttrs(agentName, total, groups, collectedCases, year, through) {
+        const cases = Array.isArray(collectedCases) ? collectedCases.slice() : [];
+        if (!Array.isArray(collectedCases)) {
+            groups.forEach(g => (g.custs || []).filter(Boolean).forEach(c =>
+                cases.push({ ...c, mo: g.label, ty: g.type, ord: g.ord })));
+        }
         if (!cases.length) return "";
         cases.sort((x, y) => (x.ord - y.ord) || String(x.n).localeCompare(String(y.n)));
-        caseLists.push({ collected: { agent: agentName, total: Number(total) || 0, cases } });
+        caseLists.push({ collected: { agent: agentName, total: Number(total) || 0,
+            cases, year, through } });
         const i = caseLists.length - 1;
         return ` data-cases="${i}" data-pop="${i}"`;
     }
 
-    /** The Collected Payment table: one row per case -- its month and line,
+    /** The Collected Payment table: one row per invoice and paid month,
      *  the payments received (count, latest paid date), the cash collected
      *  and the share of the invoice that is. `full` is the popup, untrimmed. */
     function collectedTable(c, full) {
@@ -414,37 +417,43 @@
         // the payment list is the fallback for an older payload.
         const paidOf = x => x.c !== undefined ? Number(x.c) || 0
             : (x.p || []).reduce((t, p) => t + (Number(p.a) || 0), 0);
-        const latest = x => (x.p || []).map(p => p.d || "").filter(Boolean).sort().pop() || "";
+        const latest = x => x.last_paid || (x.p || []).map(p => p.d || "").filter(Boolean).sort().pop() || "";
         const shown = full ? c.cases : c.cases.slice(0, 12);
         const more = c.cases.length - shown.length;
-        const rows = shown.map(x => {
+        const rows = shown.map((x, i) => {
             const amt = paidOf(x);
-            const n = (x.p || []).length;
-            const pct = x.pc === undefined ? "—"
+            const n = x.payment_count !== undefined ? Number(x.payment_count) || 0 : (x.p || []).length;
+            const pct = x.pc === undefined || x.pc === null ? "—"
                 : x.pc.toLocaleString("en-MY", { maximumFractionDigits: 1 }) + "%";
-            return `<tr><td>${escapeHtml(x.mo)}</td><td class="sr-tip-cust">${escapeHtml(x.n)}</td>`
-                + `<td>${escapeHtml(x.ty || "")}</td><td class="numeric">${n || "—"}</td>`
-                + `<td>${escapeHtml(latest(x) || "—")}</td>`
-                + (n || amt ? `<td class="numeric">${fmtRM(amt)}</td>` : `<td class="sr-tip-none">no payment</td>`)
-                + `<td class="numeric">${pct}</td></tr>`;
+            const samePrevMonth = i > 0 && shown[i - 1].mo === x.mo;
+            const sameNextMonth = i + 1 < shown.length && shown[i + 1].mo === x.mo;
+            const monthEdges = `${samePrevMonth ? "" : " sr-month-start"}${sameNextMonth ? "" : " sr-month-end"}`;
+            return `<tr class="${monthEdges.trim()}"><td>${escapeHtml(x.mo)}</td><td class="sr-tip-cust">${escapeHtml(x.n)}</td>`
+                + `<td class="sr-collected-center">${escapeHtml(x.inv || x.ty || "")}</td>`
+                + `<td class="numeric sr-collected-center">${n || "—"}</td>`
+                + `<td class="sr-collected-center">${escapeHtml(latest(x) || "—")}</td>`
+                + (n || amt ? `<td class="numeric sr-collected-center">${fmtRM(amt)}</td>` : `<td class="sr-tip-none sr-collected-center">no payment</td>`)
+                + `<td class="numeric sr-collected-center">${pct}</td></tr>`;
         }).join("") + (more
             ? `<tr><td colspan="7" class="sr-tip-none">…and ${plural(more, "more case")} — click for all</td></tr>` : "");
         const sumCases = c.cases.reduce((t, x) => t + paidOf(x), 0);
-        const payCount = c.cases.reduce((t, x) => t + (x.p || []).length, 0);
+        const payCount = c.cases.reduce((t, x) => t + (x.payment_count !== undefined
+            ? Number(x.payment_count) || 0 : (x.p || []).length), 0);
         // The cell's own figure is summed on the server; a case with no
         // customer name has no row here, so say so rather than not add up.
         const gap = Math.abs(sumCases - c.total) >= 0.01
             ? `<div class="sr-tip-note">Cell shows ${fmtRM(c.total)}; ${fmtRM(c.total - sumCases)} is on cases with no customer name.</div>` : "";
-        return `<div class="sr-tip-head">${escapeHtml(c.agent)} — Collected ${fmtRM(c.total)},
+        return `<div class="sr-tip-head sr-collected-total-head"><span class="sr-collected-agent">${escapeHtml(c.agent)} — </span>Collected ${fmtRM(c.total)},
                 ${plural(c.cases.length, "case")}</div>
-            <div class="sr-tip-note">Payments received up to the end of the period shown.</div>${gap}
+            ${gap}
             <table class="sr-tip-table">
-                <thead><tr><th>Month</th><th>Customer</th><th>Line</th><th>Payments</th>
-                    <th>Last paid</th><th>Collected</th><th>% Payment</th></tr></thead>
+                <thead><tr><th>Month</th><th>Customer</th><th class="sr-collected-center">Invoice / line</th>
+                    <th class="sr-collected-center">Payments</th><th class="sr-collected-center">Last paid</th>
+                    <th class="sr-collected-center">Collected</th><th class="sr-collected-center">% Payment</th></tr></thead>
                 <tbody>${rows}</tbody>
                 <tfoot><tr class="sr-tip-total"><td colspan="3">Total (${plural(c.cases.length, "case")})</td>
-                    <td class="numeric">${payCount}</td><td></td>
-                    <td class="numeric">${fmtRM(sumCases)}</td><td></td></tr></tfoot>
+                    <td class="numeric sr-collected-center">${payCount}</td><td></td>
+                    <td class="numeric sr-collected-center">${fmtRM(sumCases)}</td><td></td></tr></tfoot>
             </table>`;
     }
 
@@ -800,17 +809,61 @@
     }
 
     let openEpAgent = null;
+    let openCollectedCase = null;
 
     function openEpEntry(entry) {
         hideCaseTip();
         openEpAgent = entry.ep ? entry.ep.agent : null;
+        openCollectedCase = entry.collected || null;
         document.getElementById("srEpTitle").textContent = entry.ep
             ? "How the EP point is worked out" : "Collected payment by case";
+        document.getElementById("srCollectedPdf").hidden = !entry.collected;
         document.getElementById("srEpBody").innerHTML = entry.ep
             ? epTable(entry.ep, isAdmin) + (isAdmin
                 ? `<div class="sr-tip-note" style="margin-top:8px">Multiplier boxes apply to every agent's cases first paid in that month. Type a number and press Enter; leave empty for none.</div>` : "")
             : collectedTable(entry.collected, true);
         document.getElementById("srEpModal").style.display = "flex";
+    }
+
+    async function downloadCollectedPdf(btn) {
+        if (!openCollectedCase || (btn && btn.disabled)) return;
+        const c = openCollectedCase;
+        const label = btn ? btn.innerHTML : "";
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<span class="icon">⏳</span><span class="btn-label"> Building PDF…</span>';
+        }
+        try {
+            const params = new URLSearchParams({
+                agent: c.agent,
+                year: String(c.year || state.year),
+                month: String(c.through || lastMonth(state.data)),
+            });
+            const res = await fetch(`/api/sales-report/collected-pdf?${params}`);
+            if (!res.ok) {
+                const body = await res.json().catch(() => ({}));
+                alert(body.message || body.error || "Failed to build the PDF.");
+                return;
+            }
+            const blob = await res.blob();
+            const objectUrl = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            const safeAgent = c.agent.replace(/[^a-z0-9_-]+/gi, "_").replace(/^_+|_+$/g, "");
+            link.href = objectUrl;
+            link.download = `collected_payment_${safeAgent}_${c.year || state.year}.pdf`;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(objectUrl);
+        } catch (err) {
+            console.error("Failed to download Collected Payment PDF:", err);
+            alert("Failed to download the PDF: " + err.message);
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = label;
+            }
+        }
     }
 
     /** After a multiplier save, the report is rebuilt: open the same agent's
@@ -918,13 +971,10 @@
             // Sales are counted when invoiced, so the share actually paid is
             // worth showing rather than making a reader divide two columns.
             const collected = Number(agent.collected) || 0;
-            const pctPaid = agent.acc_ans ? Math.round(100 * collected / agent.acc_ans) : 0;
             const collectedCell = collected
                 ? fmtRM(collected)
                 : `<span class="sr-muted">—</span>`;
-            const collectedTitle = agent.acc_ans
-                ? `${fmtRM(collected)} received of ${fmtRM(agent.acc_ans)} invoiced, ${pctPaid}%`
-                : "Nothing invoiced in this period";
+            const collectedTitle = `Cash received in ${data.year} through ${MONTH_ABBR[lm - 1]}, regardless of invoice date; credited to invoice agent.`;
             // Collected sits between the months and TOTAL, one merged cell per agent.
             if (first) {
                 // Every NOC cell on the agent's lines, the cases the figure sums.
@@ -935,7 +985,8 @@
                         if (c) groups.push({ label: MONTH_ABBR[m - 1], type: tt.type, ord: m, custs: c.custs });
                     }
                 });
-                const pop = collectedAttrs(agent.agent, collected, groups);
+                const pop = collectedAttrs(agent.agent, collected, groups,
+                    agent.collected_cases, data.year, lm);
                 cells.push(`<td class="numeric"${span}${pop}${pop ? "" : ` title="${escapeHtml(collectedTitle)}"`}>${collectedCell}</td>`);
             }
             cells.push(`<td class="numeric sr-col-total">${t.total_noc}</td>`,
@@ -1893,6 +1944,8 @@
         document.getElementById("srEpClose").addEventListener("click", hideEpPopup);
         epModal.addEventListener("click", (e) => { if (e.target === epModal) hideEpPopup(); });
         const epBody = document.getElementById("srEpBody");
+        document.getElementById("srCollectedPdf").addEventListener("click", (e) =>
+            downloadCollectedPdf(e.currentTarget));
         epBody.addEventListener("keydown", (e) => {
             if (e.key === "Enter" && e.target.matches(".sr-mult-box")) {
                 e.preventDefault();

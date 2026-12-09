@@ -7315,7 +7315,10 @@ modalPackageType.value = defaults.pkg || "-";
                 <div>${slips}</div>
             </div>`;
         }).join("");
-        return `<div style="margin-bottom:10px; color:#475569;">
+        const agentLine = d && d.sales_agent
+            ? `<div style="margin-bottom:6px; color:#475569;"><b>Sales agent:</b> ${escapeHtml(d.sales_agent)} <span style="color:#94a3b8;">(from invoice)</span></div>`
+            : "";
+        return `${agentLine}<div style="margin-bottom:10px; color:#475569;">
                   <b>${rows.length}</b> payment${rows.length === 1 ? "" : "s"} · total <b>${formatRM(d.total || 0)}</b>
                   <div style="font-size:12px; color:#64748b; margin-top:4px;">
                     A cash bank-in slip shows the account paid <em>into</em>; a cheque or transfer slip

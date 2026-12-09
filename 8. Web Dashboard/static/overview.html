@@ -17,7 +17,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/styles.css?v=20261207-copyright-center">
+    <link rel="stylesheet" href="/static/styles.css?v=20261209-fr-collected-no-vscroll">
 </head>
 <body class="report-page">
     <div class="app-container">
@@ -261,6 +261,21 @@
                 </section>
             </div>
 
+            <div id="frCollectedModal" class="modal" style="display:none;">
+                <div class="modal-content fr-collected-modal-content">
+                    <div class="modal-header">
+                        <h3>Collected payment by case</h3>
+                        <button type="button" id="frCollectedPdf" class="btn btn-secondary"
+                                title="Download this Collected Payment detail as a PDF." aria-label="Download PDF">
+                            <svg class="share-icon dl-icon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M8 10.5H6.5A1.5 1.5 0 0 0 5 12v7.5A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V12a1.5 1.5 0 0 0-1.5-1.5H16"/></svg>
+                            <span class="btn-label"> Download PDF</span>
+                        </button>
+                        <button type="button" class="btn-close" id="frCollectedClose" aria-label="Close">&times;</button>
+                    </div>
+                    <div class="modal-body fr-collected-modal-body" id="frCollectedModalBody"></div>
+                </div>
+            </div>
+
             <div id="overviewLoader" class="loader-overlay hidden" style="position:relative; min-height:160px;">
                 <div class="spinner"></div>
                 <p>Loading overview…</p>
@@ -273,7 +288,7 @@
         </main>
     </div>
 
-    <script src="/static/overview.js?v=20261207-touch-tips"></script>
+    <script src="/static/overview.js?v=20261209-fr-collected-no-vscroll"></script>
     <script src="/static/updater.js?v=20260923-adminonly"></script>
     <script src="/static/sidebar_toggle.js?v=20261014-2"></script>
     <script src="/static/greeting.js?v=20261028-pages"></script>

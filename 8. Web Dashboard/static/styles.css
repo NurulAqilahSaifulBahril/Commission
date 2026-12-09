@@ -3143,6 +3143,14 @@ body {
     margin-bottom: 6px;
 }
 
+.sr-collected-total-head {
+    color: var(--primary, #2563eb);
+}
+
+.sr-collected-agent {
+    color: #000;
+}
+
 /* EP Point: a click opens the popup, so it reads as a link, not a hover. */
 .sr-table td[data-ep],
 .sr-table td[data-pop] {
@@ -3157,6 +3165,19 @@ body {
 
 .sr-ep-modal-content {
     max-width: 720px;
+}
+
+.sr-ep-modal-content .modal-header {
+    gap: 12px;
+}
+
+.sr-ep-modal-content #srEpTitle {
+    margin: 0 auto 0 0;
+}
+
+.sr-collected-download {
+    flex: 0 0 auto;
+    white-space: nowrap;
 }
 
 .sr-ep-body {
@@ -3216,9 +3237,21 @@ body {
     font-variant-numeric: tabular-nums;
 }
 
+.sr-tip-table th.sr-collected-center,
+.sr-tip-table td.sr-collected-center {
+    text-align: center;
+}
+
+.sr-tip-table tr.sr-month-start td {
+    border-top: 1px solid var(--border-color, #dfe3ec);
+}
+
+.sr-tip-table tr.sr-month-end td {
+    border-bottom: 1px solid var(--border-color, #dfe3ec);
+}
+
 .sr-tip-cust {
     font-weight: 600;
-    border-top: 1px solid var(--border-color, #dfe3ec);
     white-space: normal !important;
     min-width: 180px;
     max-width: 300px;
@@ -4653,6 +4686,78 @@ body {
     text-align: right;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+}
+
+.fr-list .fr-collected-detail {
+    cursor: help;
+    text-decoration: underline dotted var(--text-muted, #64748b);
+}
+
+.fr-list .fr-collected-detail:hover,
+.fr-list .fr-collected-detail:focus {
+    color: var(--primary, #2563eb);
+}
+
+.fr-collected-tip {
+    display: none;
+    position: fixed;
+    z-index: 1200;
+    width: max-content;
+    max-width: min(680px, calc(100vw - 16px));
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 10px 12px;
+    background: var(--bg-card, #fff);
+    border: 1px solid var(--border-color, #dfe3ec);
+    border-radius: 10px;
+    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18);
+}
+
+.fr-collected-tip .sr-tip-table {
+    min-width: 560px;
+}
+
+.fr-collected-modal-content {
+    width: 96vw;
+    max-width: 1000px;
+}
+
+.fr-collected-modal-content .modal-header {
+    gap: 12px;
+}
+
+.fr-collected-modal-content .modal-header h3 {
+    margin: 0 auto 0 0;
+}
+
+.fr-collected-modal-body {
+    display: block;
+    overflow: auto;
+}
+
+.fr-collected-modal-body .sr-tip-table {
+    min-width: 560px;
+}
+
+@media (max-width: 600px) {
+    .fr-collected-modal-content #frCollectedPdf {
+        width: 38px;
+        height: 38px;
+        min-width: 38px;
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .fr-collected-modal-content #frCollectedPdf .btn-label {
+        display: none;
+    }
+
+    .fr-collected-modal-content #frCollectedPdf .share-icon {
+        width: 19px;
+        height: 19px;
+    }
 }
 
 .fr-list .fr-head .fr-branch,

@@ -393,7 +393,7 @@ def _clear_derived_caches():
     whole point of clearing the commission cache rather than everything.
     """
     for cache in (_SALES_REPORT_PAYLOAD_CACHE, _FIRST_PAYMENT_CACHE,
-                  _PAYMENTS_CACHE, _PAYMENT_ROWS_CACHE,
+                  _PAYMENTS_CACHE, _COLLECTED_PAYMENTS_CACHE, _PAYMENT_ROWS_CACHE,
                   _LIVE_CUSTOMER_DATES_CACHE, _RESTATED_PLACEMENT_CACHE,
                   _ANP_FIRST_PAYMENT_CACHE, _APPROVAL_MOVED_CACHE):
         cache.clear()
@@ -2052,6 +2052,7 @@ _PAGE_BY_PATH = {
     "/": "overview", "/api/overview": "overview",
     "/sales-report": "sales_report", "/api/sales-report": "sales_report",
     "/api/sales-report/pdf": "sales_report",
+    "/api/sales-report/collected-pdf": "sales_report",
     "/data": "data",
     "/report": "report", "/api/commission": "report",
     "/api/download/pdf": "report", "/api/download/excel": "report",
@@ -3870,9 +3871,21 @@ def _overview_sales_report_lists(year: int, through: int | None):
     # outsource sales agent full ranking"): every agent with ANS in the
     # period, same ACC ANS order as Top Producers, no cut-off.
     full_ranking = {
-        "internal": [r for r in ranked if r["channel"].lower() == "internal"],
-        "outsource": [r for r in ranked if r["channel"].lower() != "internal"],
+        "internal": [],
+        "outsource": [],
     }
+    collected_cases_by_agent = {
+        _normalize_search_text(a.get("agent")): a.get("collected_cases") or []
+        for a in agents
+    }
+    for row in ranked:
+        full_row = {
+            **row,
+            "collected_cases": collected_cases_by_agent.get(
+                _normalize_search_text(row.get("agent")), []),
+        }
+        channel = "internal" if row["channel"].lower() == "internal" else "outsource"
+        full_ranking[channel].append(full_row)
     # Top Number of Cases (user, 4 Dec 2026): top 5 agents by the Sales
     # Report's ACC cases for the year to the chosen month; ANS breaks a tie.
     by_cases = sorted(
@@ -4183,6 +4196,15 @@ def get_overview():
          record_breakers, direct_groups, full_ranking,
          agent_months) = _overview_sales_report_lists(
             year, None if ytd else month)
+
+        # Customer-level payment rows belong to the authenticated dashboard.
+        # The share-key leaderboard keeps its existing aggregate-only view.
+        if request.path in ("/api/public/overview", "/api/public/overview/pdf"):
+            full_ranking = {
+                channel: [{k: v for k, v in row.items() if k != "collected_cases"}
+                          for row in rows]
+                for channel, rows in (full_ranking or {}).items()
+            }
 
         return jsonify({
             "ready": True,
@@ -5449,6 +5471,7 @@ def _sales_report_targets(year: int) -> dict[str, float]:
 
 _FIRST_PAYMENT_CACHE: dict[int, tuple[float, dict]] = {}
 _PAYMENTS_CACHE: dict[tuple[int, int], tuple[float, dict]] = {}
+_COLLECTED_PAYMENTS_CACHE: dict[tuple[int, int], tuple[float, list[dict]]] = {}
 
 
 def _sales_report_local_day(value) -> str:
@@ -6081,17 +6104,15 @@ def _paid_in_full_on_first_payment(payments: list | None, net_total) -> bool:
 
 
 def _sales_report_payments(year: int, upto_month: int) -> dict[str, "Decimal"]:
-    """Cash received against `year`'s invoices, keyed by invoice bubble_id.
+    """Cash received on report-year invoices, keyed by invoice bubble_id.
 
-    Counts money settling this year's invoices only, so the figure sits beside
-    the ANS and EP columns built from those same invoices and the row reads as
-    "invoiced this much, collected this much". Cash arriving this year against
-    an earlier year's invoice is a different question and is left out -- it is
-    RM 3m company-wide and would not reconcile with anything else on the row.
+    Used for invoice-level calculations such as fully-paid status and case
+    placement. The separate Collected Payment column uses
+    `_sales_report_collected_payments`, which follows payment year regardless
+    of invoice date.
 
-    Payments are cut off at the end of `upto_month` so every column on a row
-    describes the same window: asking for January to June must not show cash
-    that arrived in August.
+    Payments are cut off at the end of `upto_month` so a shortened period does
+    not include later receipts.
 
     `actual_received` is a text column and is empty on every row, so `amount`
     is the only figure available. A failure here returns nothing rather than
@@ -6144,6 +6165,104 @@ def _sales_report_payments(year: int, upto_month: int) -> dict[str, "Decimal"]:
         except Exception:
             continue
     _PAYMENTS_CACHE[key] = (time.time(), out)
+    return out
+
+
+def _sales_report_collected_payments(year: int, upto_month: int) -> list[dict]:
+    """All cash received in this report year through `upto_month`, grouped by
+    invoice and payment month, credited to the invoice's agent regardless of
+    invoice date.
+
+    This is solely the Sales Report's Collected Payment basis. Case placement,
+    ANS, EP and qualification continue to use their existing invoice rules.
+    Payment creator/verifier fields are intentionally not used for attribution.
+    """
+    from decimal import Decimal as _D
+
+    key = (int(year), int(upto_month))
+    hit = _COLLECTED_PAYMENTS_CACHE.get(key)
+    if hit and (time.time() - hit[0]) < _RESPONSE_CACHE_TTL_SECONDS:
+        return hit[1]
+
+    end_year, end_month = (year + 1, 1) if upto_month >= 12 else (year, upto_month + 1)
+    sql = f"""
+        WITH invoice_agents AS (
+          SELECT DISTINCT ON (au.bubble_id) au.bubble_id, au.name, au.agent_type
+            FROM (
+              SELECT u.bubble_id, u.name, u.agent_type, 1 AS pri FROM "user" u
+               WHERE u.bubble_id IS NOT NULL
+                 AND COALESCE(BTRIM(u.agent_type), '') <> ''
+              UNION ALL
+              SELECT ag.bubble_id, ag.name, ag.agent_type, 2 FROM agent ag
+               WHERE ag.bubble_id IS NOT NULL
+              UNION ALL
+              SELECT u2.bubble_id, u2.name, u2.agent_type, 3 FROM "user" u2
+               WHERE u2.bubble_id IS NOT NULL
+            ) au
+           ORDER BY au.bubble_id, au.pri
+        )
+        SELECT i.bubble_id AS inv,
+               TRIM(COALESCE(i.invoice_number, '')) AS invoice_number,
+               COALESCE(NULLIF(TRIM(i.customer_name_snapshot), ''), c.name, '(unknown)') AS customer,
+               ia.name AS agent, ia.agent_type,
+               EXTRACT(MONTH FROM (p.payment_date AT TIME ZONE 'Asia/Kuala_Lumpur'))::int AS paid_month,
+               TO_CHAR((p.payment_date AT TIME ZONE 'Asia/Kuala_Lumpur'), 'Mon') AS paid_month_name,
+               COALESCE(i.total_amount, 0)::numeric AS invoice_total,
+               SUM(COALESCE(p.amount, 0))::numeric AS collected,
+               COUNT(p.id)::int AS payment_count,
+               MAX((p.payment_date AT TIME ZONE 'Asia/Kuala_Lumpur')::date) AS last_paid
+          FROM invoice i
+          JOIN payment p ON p.linked_invoice = i.bubble_id
+          LEFT JOIN customer c ON c.customer_id = i.linked_customer
+          LEFT JOIN invoice_agents ia ON ia.bubble_id = i.linked_agent
+         WHERE COALESCE(i.is_deleted, FALSE) IS NOT TRUE
+           AND p.payment_date IS NOT NULL
+           AND (p.payment_date AT TIME ZONE 'Asia/Kuala_Lumpur') >= DATE '{year:04d}-01-01'
+           AND (p.payment_date AT TIME ZONE 'Asia/Kuala_Lumpur') < DATE '{end_year:04d}-{end_month:02d}-01'
+         GROUP BY i.bubble_id, i.invoice_number, i.customer_name_snapshot, c.name,
+                  ia.name, ia.agent_type, i.total_amount,
+                  EXTRACT(MONTH FROM (p.payment_date AT TIME ZONE 'Asia/Kuala_Lumpur')),
+                  TO_CHAR((p.payment_date AT TIME ZONE 'Asia/Kuala_Lumpur'), 'Mon')
+        HAVING SUM(COALESCE(p.amount, 0)) <> 0
+    """
+    rows = None
+    for attempt in range(3):
+        try:
+            rows = _pg_query(sql)
+            break
+        except Exception:
+            if attempt < 2:
+                time.sleep(1.5 * (attempt + 1))
+    if rows is None:
+        _log("[SALES REPORT] could not read year-collected payments after 3 tries")
+        return hit[1] if hit else []
+
+    out = []
+    for r in rows or []:
+        agent = str(r.get("agent") or "").strip()
+        if not agent:
+            continue
+        try:
+            amount = _D(str(r.get("collected") or 0))
+            invoice_total = _D(str(r.get("invoice_total") or 0))
+            paid_pct = (float(amount / invoice_total * 100)
+                        if invoice_total > 0 else None)
+            out.append({
+                "inv": str(r.get("inv") or "").strip(),
+                "invoice_number": str(r.get("invoice_number") or "").strip(),
+                "customer": str(r.get("customer") or "(unknown)").strip(),
+                "agent": agent,
+                "agent_type": str(r.get("agent_type") or "").strip(),
+                "paid_month": int(r.get("paid_month") or 0),
+                "paid_month_name": str(r.get("paid_month_name") or "").strip().upper(),
+                "collected": amount,
+                "payment_count": int(r.get("payment_count") or 0),
+                "last_paid": str(r.get("last_paid") or "")[:10],
+                "paid_pct": paid_pct,
+            })
+        except (TypeError, ValueError):
+            continue
+    _COLLECTED_PAYMENTS_CACHE[key] = (time.time(), out)
     return out
 
 
@@ -6861,6 +6980,7 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
     with ThreadPoolExecutor(max_workers=4) as ex:
         f_roles = ex.submit(_with_replay, _sales_report_role_index)
         f_payments = ex.submit(_with_replay, _sales_report_payments, year, last_month)
+        f_collected = ex.submit(_with_replay, _sales_report_collected_payments, year, last_month)
         f_payment_rows = ex.submit(_with_replay, _sales_report_payment_rows, year, last_month)
         f_case_dates = ex.submit(_with_replay, _sales_report_case_dates, year)
         f_carryover = ex.submit(_with_replay, _sales_report_carryover, year)
@@ -6874,6 +6994,7 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
         # the request the way it did when these ran in a straight line.
         roles = f_roles.result()
         payments = f_payments.result()
+        collected_rows = f_collected.result()
         payment_rows = f_payment_rows.result()
         case_dates = f_case_dates.result()
         ep_windows = _ep_multiplier_windows()
@@ -6900,6 +7021,36 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
     agents: dict[str, dict] = {}
     seen_bubble: set = set()
     prop_counts: dict[str, int] = {}
+
+    def _agent_entry(raw: str, row: dict):
+        role = _sales_report_lookup_role(raw, roles)
+        identity = _sales_report_identity(raw, role)
+        entry = agents.get(identity)
+        if entry is None:
+            branch = str(role.get("branch") or "").strip().replace("Team-", "")
+            channel = _resolve_channel(raw, role, out_mod, year, last_month, row)
+            display = _sales_report_display_name(raw, role)
+            carry = _carryover_for(carryover, raw, role.get("agent"),
+                                   role.get("full_name"), role.get("nick_name"), display)
+            entry = agents[identity] = {
+                "agent": display,
+                "carry_cases": _carryover_cases(carry.get("cases")),
+                "carry_sales": carry.get("sales") or "",
+                "branch": branch or "(unassigned)",
+                "channel": channel,
+                "raw_names": set(),
+                "role_agent": str(role.get("agent") or "").strip(),
+                "lines": {},
+                "custs": {},
+                "campaign_custs": [],
+                "jun": {},
+                "campaign_cases": 0, "campaign_ans": zero,
+                "reviews": [],
+                "acc_noc": 0, "acc_ans": zero, "collected": zero,
+                "collected_cases": [],
+                "ep": zero, "ep_rows": [], "ep_lines": [],
+            }
+        return entry, role
 
     def _credited(rows_):
         """Each row once for the agent it is credited to, then once more for
@@ -6983,40 +7134,7 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
         mix_key ="Residential" if kind == "RES" else "Commercial"
         prop_counts[mix_key] = prop_counts.get(mix_key, 0) + 1
 
-        role = _sales_report_lookup_role(raw, roles)
-        identity = _sales_report_identity(raw, role)
-        entry = agents.get(identity)
-        if entry is None:
-            branch = str(role.get("branch") or "").strip().replace("Team-", "")
-            channel = _resolve_channel(raw, role, out_mod, year, last_month, r)
-            display = _sales_report_display_name(raw, role)
-            carry = _carryover_for(carryover, raw, role.get("agent"),
-                                   role.get("full_name"), role.get("nick_name"), display)
-            entry = agents[identity] = {
-                "agent": display,
-                "carry_cases": _carryover_cases(carry.get("cases")),
-                "carry_sales": carry.get("sales") or "",
-                "branch": branch or "(unassigned)",
-                "channel": channel,
-                # Every ERP spelling folded into this row, so the scope filter
-                # below can still be asked in the ERP's own terms.
-                "raw_names": set(),
-                # The Agent Roles row this person resolved to (blank when
-                # none), so the Overview's Top Direct Group can match the
-                # roles' Reports To links to these rows.
-                "role_agent": str(role.get("agent") or "").strip(),
-                "lines": {},              # kind -> month -> [noc, ans]
-                # kind -> month -> [customer, ...], so a NOC cell can say who
-                # its cases were. Names only; the counts stay in "lines".
-                "custs": {},
-                "campaign_custs": [],
-                "jun": {},                # kind -> [1-10, 11-30]
-                "campaign_cases": 0, "campaign_ans": zero,
-                # Cases whose RES/COM placement deserves a human look.
-                "reviews": [],
-                "acc_noc": 0, "acc_ans": zero, "collected": zero,
-                "ep": zero, "ep_rows": [], "ep_lines": [],
-            }
+        entry, role = _agent_entry(raw, r)
 
         entry["raw_names"].add(raw)
         if review:
@@ -7052,9 +7170,6 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
 
         entry["acc_noc"] += 1
         entry["acc_ans"] += ans
-        # One invoice is visited once (seen_bubble above), so its receipts are
-        # added once. An invoice nobody has paid simply contributes nothing.
-        entry["collected"] += payments.get(str(bubble or ""), zero)
         # Fast Track's Collected Payment: cash in on its own window's cases.
         if (SALES_REPORT_FAST_TRACK["start"] <= when.strftime("%Y-%m-%d")
                 <= SALES_REPORT_FAST_TRACK["end"]):
@@ -7091,6 +7206,39 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
             ep_line["x"] = float(mult)
         entry["ep_rows"].append((when.strftime("%Y-%m-%d"), ep_val))
         ep_line.update(e=float(ep_val), r="hand" if ep_fixed is not None else "")
+
+    # Collected Payment is a cash-year figure: include every paid invoice with
+    # a payment date in this reporting year, even when its invoice/case date is
+    # from an earlier year. Keep monthly detail and credit it by the invoice's
+    # linked sales agent. ANS/EP/counts remain unchanged.
+    for payment in collected_rows:
+        bubble = str(payment.get("inv") or "").strip()
+        invoice_no = str(payment.get("invoice_number") or "").strip()
+        raw = (SALES_REPORT_AGENT_OVERRIDES.get(bubble)
+               or str(payment.get("agent") or "").strip())
+        if not raw or _sales_report_excluded(raw):
+            continue
+        role = _sales_report_lookup_role(raw, roles)
+        if not role and not str(payment.get("agent_type") or "").strip():
+            continue
+        amount = Decimal(str(payment.get("collected") or 0))
+        credited_agents = [raw, *SALES_REPORT_SHARED_CASES.get(bubble, ())]
+        for credited_agent in dict.fromkeys(credited_agents):
+            entry, _ = _agent_entry(credited_agent, {
+                "agent_type": payment.get("agent_type"), "invoice_date": ""})
+            entry["raw_names"].add(credited_agent)
+            entry["collected"] += amount
+            entry["collected_cases"].append({
+                "n": payment.get("customer") or "(unknown)",
+                "inv": invoice_no,
+                "mo": payment.get("paid_month_name") or "",
+                "ty": "Invoice",
+                "ord": payment.get("paid_month") or 0,
+                "c": float(amount),
+                "payment_count": payment.get("payment_count") or 0,
+                "last_paid": payment.get("last_paid") or "",
+                "pc": payment.get("paid_pct"),
+            })
 
     scope_agent = _overview_scope_agent()
     if scope_agent:
@@ -7248,7 +7396,8 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
         # Its own DOUBLE TICKET column after ESA (user, 4 Dec 2026); the ESA
         # label itself stays plain.
         esa_dt_status = f"{esa_status or 'Qualifier'} (Double Ticket)" if esa_double else ""
-        types = [k for k in ("RES", "COM") if entry["lines"].get(k)]
+        types = ([k for k in ("RES", "COM") if entry["lines"].get(k)]
+                 or (["RES"] if entry["collected"] else []))
         out_agents.append({
             "agent": entry["agent"],
             "role_agent": entry.get("role_agent", ""),
@@ -7257,21 +7406,21 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
             "types": [{
                 "type": kind,
                 "months": [
-                    {"noc": entry["lines"][kind].get(m, [0, zero])[0],
-                     "ans": float(entry["lines"][kind].get(m, [0, zero])[1]),
+                    {"noc": entry["lines"].get(kind, {}).get(m, [0, zero])[0],
+                     "ans": float(entry["lines"].get(kind, {}).get(m, [0, zero])[1]),
                      "custs": entry["custs"].get(kind, {}).get(m, [])}
                     for m in range(1, last_month + 1)
                 ],
                 "jun_early": float(entry["jun"].get(kind, [zero, zero])[0]),
                 "jun_late": float(entry["jun"].get(kind, [zero, zero])[1]),
-                "total_noc": sum(v[0] for v in entry["lines"][kind].values()),
-                "total_ans": float(sum((v[1] for v in entry["lines"][kind].values()), zero)),
+                "total_noc": sum(v[0] for v in entry["lines"].get(kind, {}).values()),
+                "total_ans": float(sum((v[1] for v in entry["lines"].get(kind, {}).values()), zero)),
             } for kind in types],
             "acc_noc": entry["acc_noc"],
             "acc_ans": float(entry["acc_ans"]),
-            # Cash in against the invoices on this row, so a reader can see how
-            # much of the sales figure has actually been paid.
+            # Cash received in this report year, regardless of invoice date.
             "collected": float(entry["collected"]),
+            "collected_cases": entry["collected_cases"],
             "campaign_cases": entry["campaign_cases"],
             "campaign_ans": float(entry["campaign_ans"]),
             "campaign_custs": entry["campaign_custs"],
@@ -8352,6 +8501,188 @@ def get_sales_report_pdf():
     except Exception:
         _log("[SALES REPORT PDF ERROR]\n" + traceback.format_exc())
         return jsonify({"error": "Failed to build the sales report PDF."}), 500
+
+
+def _sales_report_collected_pdf(agent: str, cases: list[dict], total) -> bytes:
+    """Render one agent's Collected Payment case detail as a downloadable PDF."""
+    import io
+    from decimal import Decimal
+    from datetime import datetime
+    from pathlib import Path
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_CENTER, TA_LEFT
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import mm
+    from reportlab.platypus import (KeepTogether, Paragraph, SimpleDocTemplate,
+                                    Spacer, Table, TableStyle)
+    from xml.sax.saxutils import escape
+
+    money = lambda value: f"RM {Decimal(str(value or 0)):,.2f}"
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=landscape(A4),
+                            rightMargin=12 * mm, leftMargin=12 * mm,
+                            topMargin=12 * mm, bottomMargin=12 * mm)
+    base = getSampleStyleSheet()
+    title = ParagraphStyle("CollectedTitle", parent=base["Title"], alignment=TA_LEFT,
+                           fontSize=16, leading=20)
+    cell = ParagraphStyle("CollectedCell", parent=base["Normal"], fontSize=8, leading=10)
+    center = ParagraphStyle("CollectedCenter", parent=cell, alignment=TA_CENTER)
+    total_label = ParagraphStyle("CollectedTotalLabel", parent=cell,
+                                 textColor=colors.white, fontName="Helvetica-Bold")
+    total_center = ParagraphStyle("CollectedTotalCenter", parent=center,
+                                  textColor=colors.white, fontName="Helvetica-Bold")
+    para = lambda value, style=cell: Paragraph(escape(str(value or "")), style)
+    logo_path = Path(__file__).resolve().parent / "static" / "logo.jpg"
+    logo_width = 30 * mm
+    logo_height = logo_width * 375 / 532
+    date_label = datetime.now().strftime("Generated: %d %b %Y")
+    title_row = Table([[para(f"Collected Payment by Case - {agent}", title)]],
+                      colWidths=[doc.width], rowHeights=[logo_height], hAlign="LEFT")
+    title_row.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (0, 0), "MIDDLE"),
+        ("ALIGN", (0, 0), (0, 0), "LEFT"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+        ("TOPPADDING", (0, 0), (-1, -1), 0),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+    ]))
+
+    def draw_page_header(canvas, page_doc):
+        canvas.saveState()
+        page_width, page_height = page_doc.pagesize
+        canvas.drawImage(str(logo_path), 3 * mm, page_height - 3 * mm - logo_height,
+                         width=logo_width, height=logo_height)
+        canvas.setFont("Helvetica", 9)
+        canvas.setFillColor(colors.HexColor("#475569"))
+        canvas.drawRightString(page_width - 3 * mm, page_height - 6 * mm, date_label)
+        canvas.restoreState()
+
+    # Use the full printable width and keep each month (header plus all its
+    # rows) together so a month never breaks between pages.
+    widths = [22 * mm, 72 * mm, 52 * mm, 22 * mm, 35 * mm, 40 * mm, 30 * mm]
+    headers = ["Month", "Customer", "Invoice / line", "Payments",
+               "Last paid", "Collected", "% Payment"]
+    grouped = []
+    for item in cases:
+        month = item.get("mo") or ""
+        if not grouped or grouped[-1][0] != month:
+            grouped.append((month, []))
+        grouped[-1][1].append(item)
+
+    def make_month_table(month_items):
+        rows = [headers]
+        for item in month_items:
+            pct = item.get("pc")
+            rows.append([
+                para(item.get("mo")),
+                para(item.get("n") or "(unknown)"),
+                para(item.get("inv"), center),
+                para(item.get("payment_count") or 0, center),
+                para(item.get("last_paid") or "—", center),
+                para(money(item.get("c")), center),
+                para("—" if pct is None else f"{float(pct):.1f}%", center),
+            ])
+        last_case_row = len(rows) - 1
+        table = Table(rows, colWidths=widths, hAlign="LEFT")
+        styles = [
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#0f1922")),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("ALIGN", (2, 0), (6, -1), "CENTER"),
+            ("LINEBELOW", (0, 0), (-1, 0), 1.4, colors.HexColor("#1e3a5f")),
+            ("LINEABOVE", (0, 1), (-1, 1), 0.7, colors.HexColor("#94a3b8")),
+            ("LINEBELOW", (0, last_case_row), (-1, last_case_row), 0.7,
+             colors.HexColor("#94a3b8")),
+            ("LINEBEFORE", (0, 0), (0, -1), 0.35, colors.HexColor("#cbd5e1")),
+            ("LINEAFTER", (-1, 0), (-1, -1), 0.35, colors.HexColor("#cbd5e1")),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 5),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]
+        for col in range(1, 7):
+            styles.append(("LINEBEFORE", (col, 0), (col, -1), 0.35,
+                           colors.HexColor("#cbd5e1")))
+        table.setStyle(TableStyle(styles))
+        return table
+
+    def make_total_table():
+        rows = [[para(f"Total ({len(cases)} invoice)", total_label), "", "",
+                 para(sum(int(item.get("payment_count") or 0) for item in cases), total_center), "",
+                 para(money(total), total_center), ""]]
+        table = Table(rows, colWidths=widths, hAlign="LEFT")
+        styles = [
+            ("SPAN", (0, 0), (2, 0)),
+            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#0f1922")),
+            ("TEXTCOLOR", (0, 0), (-1, -1), colors.white),
+            ("FONTNAME", (0, 0), (-1, -1), "Helvetica-Bold"),
+            ("ALIGN", (3, 0), (6, 0), "CENTER"),
+            ("LINEABOVE", (0, 0), (-1, 0), 0.8, colors.HexColor("#94a3b8")),
+            ("LINEBELOW", (0, 0), (-1, 0), 0.35, colors.HexColor("#cbd5e1")),
+            ("LEFTPADDING", (0, 0), (-1, -1), 5),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ]
+        for col in range(1, 7):
+            styles.append(("LINEBEFORE", (col, 0), (col, 0), 0.35,
+                           colors.HexColor("#cbd5e1")))
+        table.setStyle(TableStyle(styles))
+        return table
+
+    story = []
+    if grouped:
+        first_month = KeepTogether([Spacer(1, 12 * mm), title_row, Spacer(1, 4 * mm),
+                                    make_month_table(grouped[0][1])])
+        story.append(first_month)
+        for _, month_items in grouped[1:]:
+            story.append(KeepTogether([
+                make_month_table(month_items),
+                Spacer(1, 3 * mm),
+            ]))
+        story.append(KeepTogether([Spacer(1, 4 * mm), make_total_table()]))
+    else:
+        story.extend([Spacer(1, 12 * mm), title_row, Spacer(1, 4 * mm), make_total_table()])
+    doc.build(story, onFirstPage=draw_page_header)
+    return buf.getvalue()
+
+
+@app.route("/api/sales-report/collected-pdf")
+@login_required
+def get_sales_report_collected_pdf():
+    """Download one agent's Collected Payment detail from the Sales Report."""
+    year = request.args.get("year", 2026, type=int)
+    through = request.args.get("month", 6, type=int)
+    agent_name = (request.args.get("agent") or "").strip()
+    if not agent_name:
+        return jsonify({"error": "Agent is required."}), 400
+    try:
+        payload = _sales_report_payload(year, through)
+        if payload is None:
+            _trigger_background_refresh(year, "outsource")
+            return jsonify({"ready": False,
+                            "message": "Sales data is still being prepared. Refresh shortly."}), 409
+        wanted = _normalize_search_text(agent_name)
+        agent = next((item for item in payload.get("agents", [])
+                      if _normalize_search_text(item.get("agent", "")) == wanted), None)
+        if not agent:
+            return jsonify({"error": "Agent was not found in this report."}), 404
+        cases = sorted(agent.get("collected_cases") or [],
+                       key=lambda item: (int(item.get("ord") or 0),
+                                         str(item.get("n") or "").casefold(),
+                                         str(item.get("inv") or "")))
+        pdf = _sales_report_collected_pdf(agent["agent"], cases,
+                                          agent.get("collected") or 0)
+        from werkzeug.utils import secure_filename
+        filename = secure_filename(f"collected_payment_{agent['agent']}_{year}.pdf")
+        resp = make_response(pdf)
+        resp.headers["Content-Type"] = "application/pdf"
+        resp.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+        return _no_store(resp)
+    except Exception:
+        _log("[COLLECTED PAYMENT PDF ERROR]\n" + traceback.format_exc())
+        return jsonify({"error": "Failed to build the Collected Payment PDF."}), 500
 
 
 # The rates and rules behind every commission figure are read once per process
@@ -9720,13 +10051,29 @@ def invoice_payments_api():
     safe = invoice_number.replace("'", "''")
     try:
         rows = _pg_query(f"""
-            SELECT p.id, p.payment_date, p.amount,
+            WITH invoice_agents AS (
+              SELECT DISTINCT ON (au.bubble_id) au.bubble_id, au.name
+                FROM (
+                  SELECT u.bubble_id, u.name, 1 AS pri FROM "user" u
+                   WHERE u.bubble_id IS NOT NULL
+                     AND COALESCE(BTRIM(u.agent_type), '') <> ''
+                  UNION ALL
+                  SELECT ag.bubble_id, ag.name, 2 FROM agent ag
+                   WHERE ag.bubble_id IS NOT NULL
+                  UNION ALL
+                  SELECT u2.bubble_id, u2.name, 3 FROM "user" u2
+                   WHERE u2.bubble_id IS NOT NULL
+                ) au
+               ORDER BY au.bubble_id, au.pri
+            )
+            SELECT ia.name AS sales_agent, p.id, p.payment_date, p.amount,
                    COALESCE(p.payment_method, '')    AS payment_method,
                    COALESCE(p.issuer_bank, '')       AS issuer_bank,
                    COALESCE(p.remark, '')            AS remark,
                    COALESCE(p.attachment, ARRAY[]::text[]) AS attachment
             FROM payment p
             JOIN invoice i ON i.bubble_id = p.linked_invoice
+            LEFT JOIN invoice_agents ia ON ia.bubble_id = i.linked_agent
             WHERE TRIM(i.invoice_number) = '{safe}'
               AND p.id NOT IN (101334, 104412, 101333, 104413, 4899)
             ORDER BY p.payment_date, p.id
@@ -9758,7 +10105,9 @@ def invoice_payments_api():
                 "remark": str(r.get("remark") or "").strip(),
                 "slips": slips,
             })
-        return jsonify({"invoice_number": invoice_number, "payments": payments,
+        return jsonify({"invoice_number": invoice_number,
+                        "sales_agent": str((rows[0].get("sales_agent") or "")).strip() if rows else "",
+                        "payments": payments,
                         "total": round(total, 2)})
     except Exception as e:
         _log("[INVOICE PAYMENTS ERROR]\n" + traceback.format_exc())

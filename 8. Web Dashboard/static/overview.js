@@ -5,6 +5,10 @@
         "July", "August", "September", "October", "November", "December"];
 
     const state = { year: "2026", month: "0" };
+    const frCollectedDetails = [];
+    let frCollectedTip = null;
+    let frCollectedTipTimer = null;
+    let frActiveCollectedCell = null;
 
     // The shared, no-login copy at /leaderboard?key=... (user, 2026-12-07)
     // reads the same data through the key instead of a login.
@@ -364,7 +368,9 @@
 
     /** Full ranking (user, 4 Dec 2026): every Internal / Outsource agent
      *  with ANS in the period, by annual ANS, with a column heading row. */
-    function renderFullRanking(data, periodText) {
+    function renderFullRanking(data, periodText, year, through) {
+        frCollectedDetails.length = 0;
+        hideFrCollectedTip();
         const fill = (listId, ruleId, label, rows) => {
             const box = document.getElementById(listId);
             const rule = document.getElementById(ruleId);
@@ -387,15 +393,25 @@
                     <span class="top-amt tp-ans">ANS</span>
                     <span class="fr-collected">Collected</span>
                     <span class="tp-cases">Cases</span>
-                </div>` + rows.map((r, i) => `
+                </div>` + rows.map((r, i) => {
+                    const detailRows = Array.isArray(r.collected_cases) ? r.collected_cases : [];
+                    const detailIndex = detailRows.length
+                        ? frCollectedDetails.push({ agent: r.agent, collected: r.collected, cases: detailRows,
+                            year, through }) - 1
+                        : -1;
+                    const detailAttrs = detailIndex >= 0
+                        ? ` fr-collected-detail" data-fr-collected="${detailIndex}" tabindex="0" title="Hover to view collected payment by case"`
+                        : `"`;
+                    return `
                 <div class="top-row">
                     <span class="top-rank rank-circle${i === 0 ? " rank-first" : ""}">${i + 1}</span>
                     <span class="top-name">${escapeHtml(titleCase(r.agent))}</span>
                     <span class="fr-branch">${escapeHtml(frBranch(r.branch))}</span>
                     <span class="top-amt tp-ans">${fmtRM(r.ans)}</span>
-                    <span class="fr-collected">${r.collected == null ? "-" : fmtRM(r.collected)}</span>
+                    <span class="fr-collected${detailAttrs}>${r.collected == null ? "-" : fmtRM(r.collected)}</span>
                     <span class="tp-cases">${r.cases}</span>
-                </div>`).join("");
+                </div>`;
+                }).join("");
         };
         fill("frIntList", "frIntRule", "Internal", data && data.internal);
         fill("frOutList", "frOutRule", "Outsource", data && data.outsource);
@@ -406,6 +422,190 @@
     function frBranch(b) {
         const t = String(b || "").trim();
         return !t || t === "(unassigned)" ? "-" : t;
+    }
+
+    function frCollectedTable(entry, full = false) {
+        const allCases = (entry.cases || []).slice().sort((a, b) =>
+            (Number(a.ord) - Number(b.ord)) || String(a.n || "").localeCompare(String(b.n || "")));
+        const cases = full ? allCases : allCases.slice(0, 12);
+        const more = allCases.length - cases.length;
+        const rows = cases.map((x, i) => {
+            const samePrev = i > 0 && cases[i - 1].mo === x.mo;
+            const sameNext = i + 1 < cases.length && cases[i + 1].mo === x.mo;
+            const edges = `${samePrev ? "" : " sr-month-start"}${sameNext ? "" : " sr-month-end"}`;
+            const pct = x.pc == null ? "—"
+                : `${Number(x.pc).toLocaleString("en-MY", { maximumFractionDigits: 1 })}%`;
+            return `<tr class="${edges.trim()}"><td>${escapeHtml(x.mo || "")}</td>`
+                + `<td class="sr-tip-cust">${escapeHtml(x.n || "(unknown)")}</td>`
+                + `<td class="sr-collected-center">${escapeHtml(x.inv || "")}</td>`
+                + `<td class="numeric sr-collected-center">${Number(x.payment_count) || "—"}</td>`
+                + `<td class="sr-collected-center">${escapeHtml(x.last_paid || "—")}</td>`
+                + `<td class="numeric sr-collected-center">${fmtRM(x.c)}</td>`
+                + `<td class="numeric sr-collected-center">${pct}</td></tr>`;
+        }).join("") + (more
+            ? `<tr><td colspan="7" class="sr-tip-none">…and ${more} more ${more === 1 ? "case" : "cases"} — click for all</td></tr>` : "");
+        const paymentCount = allCases.reduce((sum, x) => sum + (Number(x.payment_count) || 0), 0);
+        const detailTotal = allCases.reduce((sum, x) => sum + (Number(x.c) || 0), 0);
+        return `<div class="sr-tip-head sr-collected-total-head"><span class="sr-collected-agent">${escapeHtml(titleCase(entry.agent))} — </span>Collected ${fmtRM(entry.collected)}, ${allCases.length} ${allCases.length === 1 ? "case" : "cases"}</div>
+            <table class="sr-tip-table"><thead><tr><th>Month</th><th>Customer</th><th class="sr-collected-center">Invoice / line</th><th class="sr-collected-center">Payments</th><th class="sr-collected-center">Last paid</th><th class="sr-collected-center">Collected</th><th class="sr-collected-center">% Payment</th></tr></thead>
+            <tbody>${rows}</tbody><tfoot><tr class="sr-tip-total"><td colspan="3">Total (${allCases.length} ${allCases.length === 1 ? "case" : "cases"})</td><td class="numeric sr-collected-center">${paymentCount}</td><td></td><td class="numeric sr-collected-center">${fmtRM(detailTotal)}</td><td></td></tr></tfoot></table>`;
+    }
+
+    function positionFrCollectedTip() {
+        if (!frCollectedTip || !frActiveCollectedCell) return;
+        const rect = frActiveCollectedCell.getBoundingClientRect();
+        const vw = document.documentElement.clientWidth || window.innerWidth;
+        const vh = document.documentElement.clientHeight || window.innerHeight;
+        const pad = 8;
+        let left = rect.right + 8;
+        if (left + frCollectedTip.offsetWidth > vw - pad) left = rect.left - frCollectedTip.offsetWidth - 8;
+        left = Math.max(pad, Math.min(left, vw - frCollectedTip.offsetWidth - pad));
+        let top = rect.top;
+        top = Math.max(pad, Math.min(top, vh - frCollectedTip.offsetHeight - pad));
+        frCollectedTip.style.left = `${Math.round(left)}px`;
+        frCollectedTip.style.top = `${Math.round(top)}px`;
+    }
+
+    function showFrCollectedTip(cell) {
+        const detail = frCollectedDetails[Number(cell.dataset.frCollected)];
+        if (!detail || !frCollectedTip) return;
+        clearTimeout(frCollectedTipTimer);
+        frActiveCollectedCell = cell;
+        frCollectedTip.innerHTML = frCollectedTable(detail, false);
+        frCollectedTip.hidden = false;
+        frCollectedTip.style.display = "block";
+        positionFrCollectedTip();
+    }
+
+    function hideFrCollectedTip() {
+        clearTimeout(frCollectedTipTimer);
+        frActiveCollectedCell = null;
+        if (frCollectedTip) {
+            frCollectedTip.hidden = true;
+            frCollectedTip.style.display = "none";
+        }
+    }
+
+    function deferHideFrCollectedTip() {
+        clearTimeout(frCollectedTipTimer);
+        frCollectedTipTimer = setTimeout(() => {
+            const tipHovered = frCollectedTip && frCollectedTip.matches(":hover");
+            const cellHovered = frActiveCollectedCell && frActiveCollectedCell.matches(":hover");
+            if (!tipHovered && !cellHovered) hideFrCollectedTip();
+        }, 180);
+    }
+
+    function bindFullRankingCollectedTips() {
+        frCollectedTip = document.createElement("div");
+        frCollectedTip.className = "fr-collected-tip";
+        frCollectedTip.hidden = true;
+        frCollectedTip.setAttribute("role", "tooltip");
+        document.body.appendChild(frCollectedTip);
+        frCollectedTip.addEventListener("mouseenter", () => clearTimeout(frCollectedTipTimer));
+        frCollectedTip.addEventListener("mouseleave", deferHideFrCollectedTip);
+        ["frIntList", "frOutList"].forEach(id => {
+            const box = document.getElementById(id);
+            if (!box) return;
+            box.addEventListener("mouseover", e => {
+                const cell = e.target.closest(".fr-collected[data-fr-collected]");
+                if (cell && !cell.contains(e.relatedTarget)) showFrCollectedTip(cell);
+            });
+            box.addEventListener("mouseout", e => {
+                const cell = e.target.closest(".fr-collected[data-fr-collected]");
+                if (cell && !cell.contains(e.relatedTarget) && !frCollectedTip.contains(e.relatedTarget)) {
+                    deferHideFrCollectedTip();
+                }
+            });
+            box.addEventListener("focusin", e => {
+                const cell = e.target.closest(".fr-collected[data-fr-collected]");
+                if (cell) showFrCollectedTip(cell);
+            });
+            box.addEventListener("focusout", deferHideFrCollectedTip);
+            box.addEventListener("click", e => {
+                const cell = e.target.closest(".fr-collected[data-fr-collected]");
+                if (!cell) return;
+                openFrCollectedModal(frCollectedDetails[Number(cell.dataset.frCollected)]);
+            });
+            box.addEventListener("keydown", e => {
+                if (e.key !== "Enter" && e.key !== " ") return;
+                const cell = e.target.closest(".fr-collected[data-fr-collected]");
+                if (!cell) return;
+                e.preventDefault();
+                openFrCollectedModal(frCollectedDetails[Number(cell.dataset.frCollected)]);
+            });
+        });
+        document.addEventListener("scroll", hideFrCollectedTip, true);
+        window.addEventListener("resize", hideFrCollectedTip);
+        bindFrCollectedModal();
+    }
+
+    let frOpenCollectedEntry = null;
+
+    function openFrCollectedModal(entry) {
+        const modal = document.getElementById("frCollectedModal");
+        if (!entry || !modal) return;
+        frOpenCollectedEntry = entry;
+        hideFrCollectedTip();
+        document.getElementById("frCollectedModalBody").innerHTML = frCollectedTable(entry, true);
+        modal.style.display = "flex";
+    }
+
+    function closeFrCollectedModal() {
+        const modal = document.getElementById("frCollectedModal");
+        if (modal) modal.style.display = "none";
+        frOpenCollectedEntry = null;
+    }
+
+    async function downloadFrCollectedPdf(btn) {
+        const entry = frOpenCollectedEntry;
+        if (!entry || !btn || btn.disabled) return;
+        const label = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '<span class="icon">⏳</span><span class="btn-label"> Building PDF…</span>';
+        try {
+            const params = new URLSearchParams({
+                agent: entry.agent,
+                year: String(entry.year || state.year),
+                month: String(entry.through || 12),
+            });
+            const res = await fetch(`/api/sales-report/collected-pdf?${params}`);
+            if (!res.ok) {
+                const body = await res.json().catch(() => ({}));
+                alert(body.message || body.error || "Failed to build the PDF.");
+                return;
+            }
+            const blob = await res.blob();
+            const disposition = res.headers.get("Content-Disposition") || "";
+            const match = disposition.match(/filename="([^"]+)"/);
+            const objectUrl = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = objectUrl;
+            link.download = match ? match[1] : `collected_payment_${state.year}.pdf`;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(objectUrl);
+        } catch (err) {
+            console.error("Failed to download Collected Payment PDF:", err);
+            alert("Failed to download the PDF: " + err.message);
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = label;
+        }
+    }
+
+    function bindFrCollectedModal() {
+        const modal = document.getElementById("frCollectedModal");
+        if (!modal) return;
+        document.getElementById("frCollectedClose").addEventListener("click", closeFrCollectedModal);
+        document.getElementById("frCollectedPdf").addEventListener("click", e =>
+            downloadFrCollectedPdf(e.currentTarget));
+        modal.addEventListener("click", e => {
+            if (e.target === modal) closeFrCollectedModal();
+        });
+        document.addEventListener("keydown", e => {
+            if (e.key === "Escape") closeFrCollectedModal();
+        });
     }
 
     function setBusy(busy) {
@@ -466,7 +666,7 @@
                 renderRecordBreakers(data.record_breakers, periodText);
                 renderDirectGroups(data.direct_groups, periodText);
                 renderTopRookies(data.top_rookies, data.top_rookie_from, periodText);
-                renderFullRanking(data.full_ranking, periodText);
+                renderFullRanking(data.full_ranking, periodText, state.year, thru);
             }
 
             // A year-to-date view names its range rather than a single month,
@@ -598,6 +798,7 @@
         monthSelect.addEventListener("change", () => { state.month = monthSelect.value; loadOverview(); });
         attachPanelTips();
         bindTouchTips();
+        bindFullRankingCollectedTips();
         const pdfBtn = document.getElementById("lbExportPdf");
         if (pdfBtn) pdfBtn.addEventListener("click", exportPdf);
 
