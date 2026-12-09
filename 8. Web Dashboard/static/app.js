@@ -678,11 +678,9 @@ document.addEventListener("DOMContentLoaded", () => {
             });
         }
 
-        // Payout Stage filter (Basic & Net Floor Price Commission section,
-        // July 2026+ reporting months only). "Advance RM 300" keeps rows whose
-        // Basic Commission (RM300) tranche has a value this month; "Balance
-        // Payout" keeps Basic Commission rows whose 75%-milestone balance is
-        // payable this month.
+        // Payout Stage filter on Basic & Net Floor Price Commission. The
+        // advance/balance stages start in July 2026; Referral keeps rows with
+        // referral earnings so agents without referral fees are excluded.
         if (payoutStageFilter) {
             payoutStageFilter.addEventListener("change", (e) => {
                 state.filters.payoutStage = e.target.value;
@@ -2740,6 +2738,7 @@ modalPackageType.value = defaults.pkg || "-";
         return {
             rm300: headers.findIndex(h => h.toLowerCase().includes("rm300") || h.toLowerCase().includes("basic commission (rm")),
             pct75: headers.findIndex(h => h.toLowerCase().includes("75%") || h.toLowerCase().includes("75 %")),
+            referralFee: headers.findIndex(h => h.toLowerCase().trim() === "referral fee"),
             comm: headers.findIndex(h => {
                 const n = String(h).toLowerCase().trim();
                 return n === "commission" || n === "commission type";
@@ -2787,6 +2786,9 @@ modalPackageType.value = defaults.pkg || "-";
         // The Special Case stage swaps in its own rows (basicNfpSectionInView),
         // each already chosen server side, so every one of them passes.
         if (stage === "special_case") return true;
+        if (stage === "referral") {
+            return idx.referralFee !== -1 && parseMoneyValue(rawRow[idx.referralFee]) > 0;
+        }
         if (idx.rm300 === -1) return true;
         const rm300v = String(rawRow[idx.rm300] || "").trim().toLowerCase();
         if (stage === "advance") {
@@ -3041,6 +3043,10 @@ modalPackageType.value = defaults.pkg || "-";
             // summary's Referral Fee column (computeReferralFeeByAgent).
             if (referralIdx !== -1 && !isReplaced(p)) entry.referral += parseMoneyValue(p.rawRow[referralIdx]);
 
+            // Referral stage reports referral earnings only, not Basic
+            // Commission carried by the same invoice row.
+            if (state.filters.payoutStage === "referral") return;
+
             if (isReplaced(p) || idx.price === -1) return;
             let val = parseMoneyValue(p.rawRow[idx.price]);
             if (state.filters.payoutStage === "advance") val = advanceCappedValue(p.rawRow, idx, val);
@@ -3055,7 +3061,7 @@ modalPackageType.value = defaults.pkg || "-";
         // Override credits are read from a wider set of rows -- the recipient is
         // normally not the agent whose row carries the money, so the search must
         // not hide it -- and both spellings credit the RECIPIENT, never the row.
-        (creditProcessed || []).forEach(p => {
+        if (state.filters.payoutStage !== "referral") (creditProcessed || []).forEach(p => {
             if (p.isTotalRow) return;
             // Both spellings credit the recipient, and in both the money was
             // earned on THIS row -- so the row's own agent is the source the
@@ -3785,8 +3791,8 @@ modalPackageType.value = defaults.pkg || "-";
         // other tab keeps showing the whole month's figure, same as before.
         const payoutStageOn = state.activeSection === "basic_nfp"
             && state.filters.payoutStage !== "all"
-            && parseInt(state.activeMonth) >= 7
-            && rm300ColIdx !== -1;
+            && (state.filters.payoutStage === "referral"
+                || (parseInt(state.activeMonth) >= 7 && rm300ColIdx !== -1));
         const searchOn = state.activeSection === "basic_nfp" && !!state.filters.search;
         const filtersActive = payoutStageOn || searchOn;
 
@@ -3880,6 +3886,10 @@ modalPackageType.value = defaults.pkg || "-";
             return card;
         }
 
+        if (state.activeSection === "basic_nfp" && state.filters.payoutStage === "referral") {
+            rateCardsContainer.appendChild(makeTotalCard("Total Referral Fee (RM)", totalReferralFee));
+            return;
+        }
         rateCardsContainer.appendChild(makeTotalCard("Total Sales (RM)", totalSales));
         // Special Case customers have not paid in full, so nothing listed
         // there is owed yet -- the card must not read as this month's payout.
@@ -5027,7 +5037,7 @@ modalPackageType.value = defaults.pkg || "-";
         const h4 = document.createElement("h4");
         // Names the Payout Stage on show (user, 2026-10-30).
         const stageTitle = state.activeSection === "basic_nfp" ? {
-            advance: "Advance RM300", balance: "Balance Payout",
+            advance: "Advance RM300", balance: "Balance Payout", referral: "Referral Payout",
         }[state.filters.payoutStage] : "";
         h4.textContent = stageTitle ? `Summary Agent Commission - ${stageTitle}` : "Summary Agent Commission";
         // The advance month rule, as build_commission_pack.advance_recognized_date
@@ -5142,6 +5152,9 @@ modalPackageType.value = defaults.pkg || "-";
                 : null;
             cellGrid.push(rows[ri].map((val, ci) => {
                 if (agentStats && ci === commPriceColIdx) {
+                    if (state.filters.payoutStage === "referral") {
+                        return { value: "-", rowspan: 1, visible: true };
+                    }
                     // An override-only agent (an OGM) has no invoices of their
                     // own; the rollup writes "-" rather than RM 0.00 there.
                     const commission = agentStats.ownRows === 0 ? "-" : formatRM(agentStats.commission);
@@ -5151,6 +5164,9 @@ modalPackageType.value = defaults.pkg || "-";
                     return { value: String(agentStats.customers.size), rowspan: 1, visible: true };
                 }
                 if (agentStats && ci === otherCommColIdx) {
+                    if (state.filters.payoutStage === "referral") {
+                        return { value: "-", total: 0, rowspan: 1, visible: true };
+                    }
                     // `total` is the exact sum; adding the rounded lines can be a sen out.
                     return { value: formatOtherCommissionBreakdown(agentStats), total: agentStats.other || 0,
                              rowspan: 1, visible: true };
@@ -5531,11 +5547,10 @@ modalPackageType.value = defaults.pkg || "-";
 
 
         if (rm300FilterGroup) {
-            // The advance/balance split only exists from July 2026 (the
-            // multi-stage payout months) — earlier months pay in full at 100%,
-            // so the dropdown would have nothing to distinguish.
+            // Advance/balance begin in July 2026. Referral can be filtered in
+            // any Basic & NFP reporting month.
             const showPayoutStage = state.activeSection === "basic_nfp"
-                && parseInt(state.activeMonth) >= 7;
+                && (parseInt(state.activeMonth) >= 7 || state.filters.payoutStage === "referral");
             rm300FilterGroup.style.display = showPayoutStage ? "" : "none";
             if (!showPayoutStage && state.filters.payoutStage !== "all") {
                 state.filters.payoutStage = "all";
@@ -5709,8 +5724,8 @@ modalPackageType.value = defaults.pkg || "-";
         const rm300ColIdx = stageIdx.rm300;
         const payoutStageActive = state.activeSection === "basic_nfp"
             && state.filters.payoutStage !== "all"
-            && parseInt(state.activeMonth) >= 7
-            && rm300ColIdx !== -1;
+            && (state.filters.payoutStage === "referral"
+                || (parseInt(state.activeMonth) >= 7 && rm300ColIdx !== -1));
         const passesPayoutStage = (rawRow) =>
             rowPassesPayoutStage(rawRow, stageIdx, state.filters.payoutStage);
 
@@ -11086,9 +11101,10 @@ modalPackageType.value = defaults.pkg || "-";
         // the same rows and amounts as the table, and it prints the stage so
         // a printed Advance slip cannot pass for the whole month. Other
         // Commission and referral fees are paid with the balance only.
-        const stageAvailable = state.activeSection === "basic_nfp" && parseInt(state.activeMonth) >= 7;
+        const stageAvailable = state.activeSection === "basic_nfp"
+            && (parseInt(state.activeMonth) >= 7 || state.filters.payoutStage === "referral");
         const stage = stageAvailable ? (state.filters.payoutStage || "all") : "all";
-        const stageLabels = { advance: "Advance RM300", balance: "Balance Payout", special_case: "Special Case" };
+        const stageLabels = { advance: "Advance RM300", balance: "Balance Payout", referral: "Referral", special_case: "Special Case" };
         // The stage goes in both titles (screen header and printed slip),
         // e.g. "Monthly Commission Slip — Advance RM300".
         const stageSuffix = stageLabels[stage] ? ` — ${stageLabels[stage]}` : "";
@@ -11145,14 +11161,14 @@ modalPackageType.value = defaults.pkg || "-";
 
         // Same classification and amounts as the table and total cards.
         const stageIdx = payoutStageIndexes(headers);
-        const stageFilters = stage === "advance" || stage === "balance";
+        const stageFilters = stage === "advance" || stage === "balance" || stage === "referral";
         const rowInStage = (r) => !stageFilters || rowPassesPayoutStage(r, stageIdx, stage);
         const stageAmount = (r, full) => {
             if (stage === "advance") return advanceCappedValue(r, stageIdx, full);
             if (stage === "balance") return balanceRemainderValue(r, stageIdx, full);
             return full;
         };
-        const paysExtras = stage !== "advance";
+        const paysExtras = stage !== "advance" && stage !== "referral";
 
         const parseVal = (v) => {
             if (!v || v === "-") return 0;
@@ -11240,8 +11256,12 @@ modalPackageType.value = defaults.pkg || "-";
 
             // Under a stage, each commission line is paid only if its row is
             // in that stage. NFP is never advanced.
-            const basicPays = !stageFilters || (!!realBasicRow && rowInStage(realBasicRow));
-            if (stageFilters && nfpRow && (stage === "advance" || !rowInStage(nfpRow))) nfpRow = undefined;
+            const referralRow = stage === "referral"
+                ? rows.find(r => rowInStage(r) && refFeeIdx !== -1 && parseVal(r[refFeeIdx]) > 0)
+                : null;
+            const basicPays = stage === "referral" ? false
+                : !stageFilters || (!!realBasicRow && rowInStage(realBasicRow));
+            if (stageFilters && nfpRow && (stage === "advance" || stage === "referral" || !rowInStage(nfpRow))) nfpRow = undefined;
 
             // Only what this customer's invoice credits to THIS agent. An
             // amount on their row naming someone else is that person's.
@@ -11249,7 +11269,8 @@ modalPackageType.value = defaults.pkg || "-";
                 .filter(c => c.customer === customerName && cleanAgent(c.fromAgent) === targetClean)
                 .reduce((sum, c) => sum + c.amount, 0);
 
-            if (!basicPays && !nfpRow && !otherCommVal) return;
+            const refFee = stage === "referral" && referralRow ? parseVal(referralRow[refFeeIdx]) : 0;
+            if (!basicPays && !nfpRow && !otherCommVal && !refFee) return;
 
             const sysPrice = sysIdx !== -1 ? parseVal(basicRow[sysIdx]) : 0;
             const salesPrice = salesIdx !== -1 ? parseVal(basicRow[salesIdx]) : 0;
@@ -11280,12 +11301,14 @@ modalPackageType.value = defaults.pkg || "-";
             }
 
             // Referral is paid with the balance, so an Advance slip leaves it out.
-            const showRef = paysExtras && basicPays;
-            const refPerson = showRef && refPersonIdx !== -1 && basicRow[refPersonIdx] ? String(basicRow[refPersonIdx]).trim() : "-";
-            const refRate = showRef && refRateIdx !== -1 ? parseVal(basicRow[refRateIdx]) : 0;
-            const refFee = showRef && refFeeIdx !== -1 ? parseVal(basicRow[refFeeIdx]) : 0;
+            const showRef = stage === "referral" ? !!referralRow : paysExtras && basicPays;
+            const referralSourceRow = stage === "referral" ? referralRow : basicRow;
+            const refPerson = showRef && refPersonIdx !== -1 && referralSourceRow[refPersonIdx] ? String(referralSourceRow[refPersonIdx]).trim() : "-";
+            const refRate = showRef && refRateIdx !== -1 ? parseVal(referralSourceRow[refRateIdx]) : 0;
+            const displayedRefFee = stage === "referral" ? refFee
+                : showRef && refFeeIdx !== -1 ? parseVal(basicRow[refFeeIdx]) : 0;
 
-            totalCommSum += basicCommVal + otherCommVal;
+            totalCommSum += basicCommVal + otherCommVal + (stage === "referral" ? refFee : 0);
 
             const tr1 = document.createElement("tr");
             tr1.innerHTML = `
@@ -11298,7 +11321,7 @@ modalPackageType.value = defaults.pkg || "-";
                 <td class="numeric" style="font-weight: 700;">${basicPays ? formatRM(basicCommVal) : "-"}</td>
                 <td style="text-align: center;">${escapeHtml(refPerson)}</td>
                 <td style="text-align: center;">${refRate > 0 ? refRate.toFixed(1) + "%" : "-"}</td>
-                <td class="numeric">${refFee > 0 ? formatRM(refFee) : "-"}</td>
+                <td class="numeric">${displayedRefFee > 0 ? formatRM(displayedRefFee) : "-"}</td>
                 <td class="numeric">${otherCommVal > 0 ? formatRM(otherCommVal) : "-"}</td>
             `;
             tableBody.appendChild(tr1);
