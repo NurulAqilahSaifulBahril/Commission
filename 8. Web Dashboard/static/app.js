@@ -11112,9 +11112,13 @@ modalPackageType.value = defaults.pkg || "-";
         if (modalTitleEl) modalTitleEl.textContent = `Monthly Commission Slip${stageSuffix}`;
         const docTitleEl = document.getElementById("slipDocTitle");
         if (docTitleEl) docTitleEl.textContent = `MONTHLY COMMISSION SLIP${stageSuffix.toUpperCase()}`;
-        // An Advance slip has no referral or Other Commission columns at all.
+        // Advance hides the non-advance extras; Referral shows referral detail
+        // without the Basic/Other Commission columns.
         const slipItemsTable = document.getElementById("slipItemsTable");
-        if (slipItemsTable) slipItemsTable.classList.toggle("slip-no-extras", stage === "advance");
+        if (slipItemsTable) {
+            slipItemsTable.classList.toggle("slip-no-extras", stage === "advance");
+            slipItemsTable.classList.toggle("slip-referral-only", stage === "referral");
+        }
         // ...and calls the price the advance is paid on its Commission Price.
         const salesPriceHead = document.getElementById("slipSalesPriceHead");
         if (salesPriceHead) salesPriceHead.textContent = stage === "advance" ? "Commission Price" : "Sales Price";

@@ -2235,6 +2235,19 @@ body {
     display: none;
 }
 
+/* Referral payout slips list referral details only, without commission or
+   other-commission columns. */
+.slip-table.slip-referral-only th:nth-child(5),
+.slip-table.slip-referral-only td:nth-child(5),
+.slip-table.slip-referral-only th:nth-child(6),
+.slip-table.slip-referral-only td:nth-child(6),
+.slip-table.slip-referral-only th:nth-child(7),
+.slip-table.slip-referral-only td:nth-child(7),
+.slip-table.slip-referral-only th:nth-child(11),
+.slip-table.slip-referral-only td:nth-child(11) {
+    display: none;
+}
+
 .slip-summary-footer {
     display: flex;
     justify-content: space-between;
