@@ -8638,8 +8638,8 @@ def _sales_report_collected_pdf(agent: str, cases: list[dict], total) -> bytes:
         story.append(first_month)
         for _, month_items in grouped[1:]:
             story.append(KeepTogether([
+                Spacer(1, 8 * mm),
                 make_month_table(month_items),
-                Spacer(1, 3 * mm),
             ]))
         story.append(KeepTogether([Spacer(1, 4 * mm), make_total_table()]))
     else:
