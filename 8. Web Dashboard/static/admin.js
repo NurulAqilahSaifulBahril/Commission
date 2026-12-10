@@ -73,21 +73,29 @@
             if (!u.is_active) tr.classList.add("inactive-row");
             tr.innerHTML = `
                 <td>${escapeHtml(u.username)}</td>
-                <td class="name-col"><div class="name-cell">
+                <td class="name-col"><div class="name-cell name-cell-edit" data-id="${u.id}"
+                        data-name="${escapeHtml(u.name || "")}" role="button" tabindex="0" title="Click to edit name">
                     <span class="name-text${u.name ? "" : " name-empty"}">${u.name ? escapeHtml(u.name) : "-"}</span>
-                    <button class="btn btn-secondary name-edit" data-action="name" data-id="${u.id}"
-                            data-name="${escapeHtml(u.name || "")}" title="Edit name">Edit</button>
                 </div></td>
-                <td>${escapeHtml(u.role)}</td>
+                <td><select class="admin-role-select" data-id="${u.id}" data-role="${escapeHtml(u.role)}"
+                        aria-label="Change role for ${escapeHtml(u.username)}" title="Change role">
+                    <option value="admin"${u.role === "admin" ? " selected" : ""}>Admin</option>
+                    <option value="staff"${u.role === "staff" ? " selected" : ""}>Staff</option>
+                </select></td>
+                <td class="phone-col"><div class="phone-cell phone-cell-edit" data-id="${u.id}"
+                        data-phone="${escapeHtml(u.phone_number || "")}" role="button" tabindex="0" title="Click to edit phone number">
+                    <span class="phone-text${u.phone_number ? "" : " phone-empty"}">${u.phone_number ? escapeHtml(u.phone_number) : "-"}</span>
+                </div></td>
                 ${pagesCellHtml(u)}
-                <td>${u.is_active ? "Active" : "Deactivated"}</td>
+                <td class="status-col"><select class="admin-status-select ${u.is_active ? "is-active" : "is-deactivated"}" data-id="${u.id}"
+                        data-active="${u.is_active ? "1" : "0"}"
+                        aria-label="Change status for ${escapeHtml(u.username)}" title="Change account status">
+                    <option value="1"${u.is_active ? " selected" : ""}>Active</option>
+                    <option value="0"${u.is_active ? "" : " selected"}>Deactivated</option>
+                </select></td>
                 <td>${fmtDate(u.created_at)}</td>
                 <td class="row-actions">
-                    <button class="btn btn-secondary" data-action="role" data-id="${u.id}" data-role="${u.role}">Toggle role</button>
                     <button class="btn btn-secondary" data-action="password" data-id="${u.id}" data-username="${escapeHtml(u.username)}" data-active="${u.is_active ? "1" : "0"}">Set password</button>
-                    ${u.is_active
-                        ? `<button class="btn btn-danger" data-action="deactivate" data-id="${u.id}">Deactivate</button>`
-                        : `<button class="btn btn-primary" data-action="reactivate" data-id="${u.id}">Reactivate</button>`}
                 </td>
             `;
             tbody.appendChild(tr);
@@ -95,6 +103,66 @@
 
         tbody.querySelectorAll("button[data-action]").forEach((btn) => {
             btn.addEventListener("click", () => handleUserAction(btn));
+        });
+        tbody.querySelectorAll(".name-cell-edit").forEach((cell) => {
+            cell.addEventListener("click", (e) => {
+                if (!e.target.closest("input")) editName(cell);
+            });
+            cell.addEventListener("keydown", (e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    editName(cell);
+                }
+            });
+        });
+        tbody.querySelectorAll(".phone-cell-edit").forEach((cell) => {
+            cell.addEventListener("click", (e) => {
+                if (!e.target.closest("input")) editPhone(cell);
+            });
+            cell.addEventListener("keydown", (e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    editPhone(cell);
+                }
+            });
+        });
+        tbody.querySelectorAll(".admin-role-select").forEach((select) => {
+            select.addEventListener("change", async () => {
+                const previousRole = select.dataset.role;
+                const nextRole = select.value;
+                if (nextRole === previousRole) return;
+                select.disabled = true;
+                try {
+                    await sendUserUpdate(select.dataset.id, { role: nextRole });
+                    loadUsers();
+                    loadAudit();
+                } catch (e) {
+                    alert(e.message);
+                    select.value = previousRole;
+                    select.disabled = false;
+                }
+            });
+        });
+        tbody.querySelectorAll(".admin-status-select").forEach((select) => {
+            select.addEventListener("change", async () => {
+                const previousStatus = select.dataset.active;
+                const nextStatus = select.value;
+                if (nextStatus === previousStatus) return;
+                select.classList.toggle("is-active", nextStatus === "1");
+                select.classList.toggle("is-deactivated", nextStatus !== "1");
+                select.disabled = true;
+                try {
+                    await sendUserUpdate(select.dataset.id, { is_active: nextStatus === "1" });
+                    loadUsers();
+                    loadAudit();
+                } catch (e) {
+                    alert(e.message);
+                    select.value = previousStatus;
+                    select.classList.toggle("is-active", previousStatus === "1");
+                    select.classList.toggle("is-deactivated", previousStatus !== "1");
+                    select.disabled = false;
+                }
+            });
         });
     }
 
@@ -122,11 +190,6 @@
         const id = btn.getAttribute("data-id");
         const action = btn.getAttribute("data-action");
 
-        if (action === "name") {
-            editName(btn);
-            return;
-        }
-
         if (action === "pages") {
             editPages(btn);
             return;
@@ -135,38 +198,7 @@
         if (action === "password") {
             openPasswordModal(id, btn.getAttribute("data-username"),
                               btn.getAttribute("data-active") === "1");
-            return;
         }
-
-        let payload = null;
-        let method = "PUT";
-
-        if (action === "deactivate") {
-            if (!confirm("Deactivate this user? They will no longer be able to log in.")) return;
-            method = "DELETE";
-        } else if (action === "reactivate") {
-            if (!confirm("Reactivate this user? They will be able to log in again with their existing password.")) return;
-            payload = { is_active: true };
-        } else if (action === "role") {
-            const currentRole = btn.getAttribute("data-role");
-            const newRole = currentRole === "admin" ? "staff" : "admin";
-            if (!confirm(`Change role to '${newRole}'?`)) return;
-            payload = { role: newRole };
-        } else {
-            return;
-        }
-
-        btn.disabled = true;
-        try {
-            await sendUserUpdate(id, payload, method);
-        } catch (e) {
-            alert(e.message);
-            return;
-        } finally {
-            btn.disabled = false;
-        }
-        loadUsers();
-        loadAudit();
     }
 
     // ── Available pages, ticked in place ─────────────────────────────────────
@@ -226,6 +258,45 @@
                 input.disabled = true;
                 try {
                     await sendUserUpdate(id, { name });
+                } catch (e) {
+                    alert(e.message);
+                }
+                loadAudit();
+            }
+            loadUsers();
+        }
+        input.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") finish(true);
+            else if (e.key === "Escape") finish(false);
+        });
+        input.addEventListener("blur", () => finish(true));
+    }
+
+    // A saved mobile number is the account's OTP sign-in identifier. Blank
+    // means the account remains password-only until an admin adds one.
+    function editPhone(btn) {
+        const id = btn.getAttribute("data-id");
+        const original = btn.getAttribute("data-phone") || "";
+        const cell = btn.closest(".phone-cell");
+        cell.innerHTML = "";
+        const input = document.createElement("input");
+        input.type = "tel";
+        input.autocomplete = "tel";
+        input.value = original;
+        input.placeholder = "Mobile number";
+        cell.appendChild(input);
+        input.focus();
+        input.select();
+
+        let done = false;
+        async function finish(save) {
+            if (done) return;
+            done = true;
+            const phone_number = input.value.trim();
+            if (save && phone_number !== original) {
+                input.disabled = true;
+                try {
+                    await sendUserUpdate(id, { phone_number });
                 } catch (e) {
                     alert(e.message);
                 }
@@ -319,6 +390,7 @@
     async function addUser() {
         const username = document.getElementById("newUsername").value.trim();
         const name = document.getElementById("newName").value.trim();
+        const phone_number = document.getElementById("newPhoneNumber").value.trim();
         const password = document.getElementById("newPassword").value;
         const role = document.getElementById("newRole").value;
         const errorBox = document.getElementById("userFormError");
@@ -332,7 +404,7 @@
         const res = await api("/api/admin/users", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ username, name, password, role })
+            body: JSON.stringify({ username, name, phone_number, password, role })
         });
         const data = await res.json();
         if (!res.ok) {
@@ -341,6 +413,7 @@
         }
         document.getElementById("newUsername").value = "";
         document.getElementById("newName").value = "";
+        document.getElementById("newPhoneNumber").value = "";
         document.getElementById("newPassword").value = "";
         loadUsers();
         loadAudit();

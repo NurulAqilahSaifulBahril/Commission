@@ -7,6 +7,10 @@ import logging
 import html
 import json
 import uuid
+import hashlib
+import hmac
+from urllib.request import Request as UrlRequest, urlopen
+from urllib.error import HTTPError, URLError
 from pathlib import Path
 from flask import Flask, jsonify, request, send_file, send_from_directory, session, redirect, make_response
 
@@ -1550,14 +1554,12 @@ def handle_404(e):
 build_commission_pack._load_env_files()
 
 app.secret_key = os.environ.get("FLASK_SECRET_KEY")
-# Keep people signed in. The login cookie used to last only while the window
-# was open, so every launch of the dashboard began at the sign-in page. It now
-# lasts 14 days and each visit pushes that out again, so anyone who uses the
-# dashboard at least every two weeks stays signed in. auth.current_user()
+# Keep people signed in for 30 days after OTP/password login, and refresh that
+# window on each visit. auth.current_user()
 # re-checks the account, so deactivating a user or resetting a password still
 # signs them out.
 from datetime import timedelta as _timedelta
-app.config["PERMANENT_SESSION_LIFETIME"] = _timedelta(days=14)
+app.config["PERMANENT_SESSION_LIFETIME"] = _timedelta(days=30)
 app.config["SESSION_REFRESH_EACH_REQUEST"] = True
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
@@ -2010,10 +2012,72 @@ def static_files(path):
     return resp
 
 
+WHATSAPP_API_BASE_URL = os.environ.get(
+    "WHATSAPP_API_BASE_URL", "https://ee-baileys-production.up.railway.app"
+).rstrip("/")
+WHATSAPP_OTP_SESSION_ID = os.environ.get("WHATSAPP_OTP_SESSION_ID", "eternalgy-auth")
+OTP_STEP_SECONDS = 30
+OTP_DIGITS = 6
+_OTP_RATE_LIMITS: dict[str, list[float]] = {}
+_OTP_RATE_LIMITS_LOCK = threading.Lock()
+
+
+def _normalize_mobile(value: str) -> str:
+    """Normalize entered and admin-saved phones to WhatsApp international digits.
+
+    Malaysian local numbers beginning with 0 are converted to country code 60;
+    an explicit +/00 country code is preserved as digits.
+    """
+    digits = re.sub(r"\D", "", str(value or ""))
+    if digits.startswith("00"):
+        digits = digits[2:]
+    if digits.startswith("0") and len(digits) >= 9:
+        digits = "60" + digits[1:]
+    return digits if 8 <= len(digits) <= 15 else ""
+
+
+def _otp_rate_limited(key: str, max_attempts: int, window_seconds: int) -> int:
+    """Return remaining cooldown seconds, or zero while allowing the attempt."""
+    now = time.time()
+    cutoff = now - window_seconds
+    with _OTP_RATE_LIMITS_LOCK:
+        stale_before = now - 60
+        for old_key, old_times in list(_OTP_RATE_LIMITS.items()):
+            retained = [when for when in old_times if when > stale_before]
+            if retained:
+                _OTP_RATE_LIMITS[old_key] = retained
+            else:
+                _OTP_RATE_LIMITS.pop(old_key, None)
+        recent = [when for when in _OTP_RATE_LIMITS.get(key, []) if when > cutoff]
+        if len(recent) >= max_attempts:
+            _OTP_RATE_LIMITS[key] = recent
+            return max(1, int(window_seconds - (now - recent[0])))
+        recent.append(now)
+        _OTP_RATE_LIMITS[key] = recent
+        return 0
+
+
+def _otp_code(phone: str, step: int) -> str:
+    """Six-digit TOTP derived from the server secret, time step, and mobile."""
+    message = f"{int(step)}:{phone}".encode("utf-8")
+    digest = hmac.new(str(app.secret_key).encode("utf-8"), message, hashlib.sha256).digest()
+    offset = digest[-1] & 0x0F
+    binary = int.from_bytes(digest[offset:offset + 4], "big") & 0x7FFFFFFF
+    return str(binary % (10 ** OTP_DIGITS)).zfill(OTP_DIGITS)
+
+
+def _active_otp_users_for_mobile(phone: str) -> list[dict]:
+    return [u for u in db.list_active_otp_users()
+            if _normalize_mobile(str(u.get("phone_number") or "")) == phone]
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "GET":
-        return send_from_directory(str(CURRENT_DIR / "static"), "login.html")
+        resp = send_from_directory(str(CURRENT_DIR / "static"), "login.html")
+        resp.headers["Cache-Control"] = "no-store, must-revalidate"
+        resp.headers["Pragma"] = "no-cache"
+        return resp
 
     req_data = request.json if request.is_json else request.form
     username = str((req_data or {}).get("username", "")).strip()
@@ -2028,6 +2092,102 @@ def login():
         or request.remote_addr
     )
     db.insert_login(user["id"], user["username"], user["role"], request.host, ip_address, request.headers.get("User-Agent"))
+    return jsonify({"status": "success", "username": user["username"], "role": user["role"]})
+
+
+@app.route("/api/auth/otp/request", methods=["POST"])
+def request_login_otp():
+    payload = request.get_json(silent=True) or {}
+    phone = _normalize_mobile(str(payload.get("mobile") or ""))
+    if not phone:
+        return jsonify({"error": "Enter a valid mobile number."}), 400
+
+    ip_address = (request.headers.get("CF-Connecting-IP")
+                  or request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+                  or request.remote_addr or "unknown")
+    ip_cooldown = _otp_rate_limited(f"send-ip:{ip_address}", 10, 60)
+    if ip_cooldown:
+        return jsonify({"error": f"Too many requests. Try again in {ip_cooldown} seconds."}), 429
+
+    cooldown = _otp_rate_limited(f"send:{phone}", 1, OTP_STEP_SECONDS)
+    if cooldown:
+        return jsonify({"error": f"Wait {cooldown} seconds before requesting another code."}), 429
+
+    try:
+        matches = _active_otp_users_for_mobile(phone)
+    except Exception:
+        _log("[OTP] account lookup failed\n" + traceback.format_exc())
+        return jsonify({"error": "Could not check this account right now. Try again shortly."}), 503
+    if len(matches) != 1:
+        return jsonify({"error": "This mobile number is not enabled for OTP sign-in. Contact an administrator."}), 403
+
+    step = int(time.time() // OTP_STEP_SECONDS)
+    code = _otp_code(phone, step)
+    message = (f"Your Eternalgy Commission Portal OTP is {code}. "
+               "It changes every 30 seconds. Do not share this code.")
+    body = json.dumps({"sessionId": WHATSAPP_OTP_SESSION_ID,
+                       "to": phone, "text": message}).encode("utf-8")
+    api_request = UrlRequest(
+        f"{WHATSAPP_API_BASE_URL}/messages/send", data=body,
+        headers={"Content-Type": "application/json"}, method="POST",
+    )
+    try:
+        with urlopen(api_request, timeout=20) as response:
+            result = json.loads(response.read().decode("utf-8") or "{}")
+            if response.status < 200 or response.status >= 300 or result.get("status") != "sent":
+                raise RuntimeError("WhatsApp API did not accept the OTP message")
+    except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
+        _log("[OTP] WhatsApp send failed: " + str(exc))
+        return jsonify({"error": "Could not send the code. Try again shortly."}), 502
+    except Exception:
+        _log("[OTP] WhatsApp send failed\n" + traceback.format_exc())
+        return jsonify({"error": "Could not send the code. Try again shortly."}), 502
+
+    return jsonify({"status": "sent", "expires_in": OTP_STEP_SECONDS})
+
+
+@app.route("/api/auth/otp/verify", methods=["POST"])
+def verify_login_otp():
+    payload = request.get_json(silent=True) or {}
+    phone = _normalize_mobile(str(payload.get("mobile") or ""))
+    code = str(payload.get("otp") or "").strip()
+    if not phone or not re.fullmatch(r"\d{6}", code):
+        return jsonify({"error": "Enter a valid mobile number and six-digit code."}), 400
+
+    ip_address = (request.headers.get("CF-Connecting-IP")
+                  or request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+                  or request.remote_addr or "unknown")
+    cooldown = _otp_rate_limited(f"verify:{phone}:{ip_address}", 8, 60)
+    if cooldown:
+        return jsonify({"error": f"Too many attempts. Try again in {cooldown} seconds."}), 429
+    ip_cooldown = _otp_rate_limited(f"verify-ip:{ip_address}", 30, 60)
+    if ip_cooldown:
+        return jsonify({"error": f"Too many attempts. Try again in {ip_cooldown} seconds."}), 429
+
+    try:
+        matches = _active_otp_users_for_mobile(phone)
+    except Exception:
+        _log("[OTP] account lookup failed\n" + traceback.format_exc())
+        return jsonify({"error": "Could not check this account right now. Try again shortly."}), 503
+    if len(matches) != 1:
+        return jsonify({"error": "This mobile number is not enabled for OTP sign-in. Contact an administrator."}), 403
+
+    user = matches[0]
+    current_step = int(time.time() // OTP_STEP_SECONDS)
+    matched_step = next((step for step in (current_step, current_step - 1)
+                         if hmac.compare_digest(_otp_code(phone, step), code)), None)
+    if matched_step is None:
+        return jsonify({"error": "Invalid or expired code. Request a new code and try again."}), 401
+    try:
+        if not db.consume_otp_step(int(user["id"]), matched_step):
+            return jsonify({"error": "This code has already been used or has expired. Request a new code."}), 401
+    except Exception:
+        _log("[OTP] code-use update failed\n" + traceback.format_exc())
+        return jsonify({"error": "Could not verify this code right now. Try again shortly."}), 503
+
+    auth.login_user(user)
+    db.insert_login(user["id"], user["username"], user["role"], request.host,
+                    ip_address, request.headers.get("User-Agent"))
     return jsonify({"status": "success", "username": user["username"], "role": user["role"]})
 
 
@@ -2130,16 +2290,22 @@ def admin_users_api():
     req_data = request.json or {}
     username = str(req_data.get("username", "")).strip()
     name = str(req_data.get("name", "") or "").strip()
+    raw_phone_number = str(req_data.get("phone_number", "") or "").strip()
+    phone_number = _normalize_mobile(raw_phone_number) if raw_phone_number else ""
     password = str(req_data.get("password", ""))
     role = str(req_data.get("role", "staff"))
     if role not in ("admin", "staff"):
         return jsonify({"error": "Role must be 'admin' or 'staff'"}), 400
     if not username or len(password) < 6:
         return jsonify({"error": "Username required and password must be at least 6 characters"}), 400
+    if raw_phone_number and not phone_number:
+        return jsonify({"error": "Phone number must contain 8 to 15 digits."}), 400
+    if phone_number and _active_otp_users_for_mobile(phone_number):
+        return jsonify({"error": "This phone number is already assigned to an active user."}), 409
     if db.get_user_by_username(username):
         return jsonify({"error": f"User '{username}' already exists"}), 409
 
-    user_id = db.create_user(username, auth.hash_password(password), role, name)
+    user_id = db.create_user(username, auth.hash_password(password), role, name, phone_number)
     actor = auth.current_user()
     db.insert_audit(actor["username"], "create", "user", f"Created user '{username}' ({role})", user_id=actor["id"])
     return jsonify({"status": "success", "id": user_id})
@@ -2166,6 +2332,16 @@ def admin_user_detail_api(user_id: int):
     if "name" in req_data:
         # Blank is allowed and clears the name.
         updates["name"] = str(req_data["name"] or "").strip()
+    if "phone_number" in req_data:
+        # Blank is allowed and removes OTP eligibility until a number is saved.
+        raw_phone_number = str(req_data["phone_number"] or "").strip()
+        phone_number = _normalize_mobile(raw_phone_number) if raw_phone_number else ""
+        if raw_phone_number and not phone_number:
+            return jsonify({"error": "Phone number must contain 8 to 15 digits."}), 400
+        if phone_number and any(int(u["id"]) != int(user_id)
+                                for u in _active_otp_users_for_mobile(phone_number)):
+            return jsonify({"error": "This phone number is already assigned to another active user."}), 409
+        updates["phone_number"] = phone_number
     if "role" in req_data:
         role = str(req_data["role"])
         if role not in ("admin", "staff"):
@@ -2178,6 +2354,11 @@ def admin_user_detail_api(user_id: int):
         updates["password_hash"] = auth.hash_password(password)
     if "is_active" in req_data:
         updates["is_active"] = bool(req_data["is_active"])
+    if updates.get("is_active") and target.get("phone_number"):
+        target_phone = _normalize_mobile(str(target.get("phone_number") or ""))
+        if target_phone and any(int(u["id"]) != int(user_id)
+                                for u in _active_otp_users_for_mobile(target_phone)):
+            return jsonify({"error": "Another active user already has this phone number; change one number before reactivating."}), 409
     if "pages" in req_data:
         chosen = [k for k in (req_data.get("pages") or []) if k in auth.PAGE_KEYS and k != "admin"]
         everything = [k for k in auth.PAGE_KEYS if k != "admin"]
@@ -2196,6 +2377,8 @@ def admin_user_detail_api(user_id: int):
         changed.append(f"renamed to '{updates['username']}'")
     if "name" in updates:
         changed.append(f"name -> '{updates['name']}'" if updates["name"] else "name cleared")
+    if "phone_number" in updates:
+        changed.append("phone number saved" if updates["phone_number"] else "phone number cleared")
     if "role" in updates:
         changed.append(f"role -> {updates['role']}")
     if "password_hash" in updates:

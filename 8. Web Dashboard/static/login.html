@@ -132,6 +132,25 @@
             opacity: 0.6;
             cursor: not-allowed;
         }
+        .otp-hint {
+            margin: -8px 0 16px;
+            color: var(--text-muted);
+            font-size: 0.8rem;
+            line-height: 1.45;
+        }
+        .login-link {
+            display: block;
+            margin: 16px auto 0;
+            padding: 4px;
+            border: 0;
+            background: transparent;
+            color: var(--accent-blue);
+            font: inherit;
+            font-size: 0.85rem;
+            cursor: pointer;
+        }
+        .login-link:hover { text-decoration: underline; }
+        .login-page [hidden] { display: none !important; }
     </style>
 </head>
 <body>
@@ -139,8 +158,30 @@
         <div class="login-card">
             <img src="/static/logo-mark-black.png" alt="Eternalgy" class="login-logo">
             <h1>Commission Portal</h1>
-            <p class="subtitle">Sign in to continue</p>
-            <form id="loginForm">
+            <p class="subtitle">Sign in with a one-time code</p>
+            <form id="otpForm">
+                <div id="otpPhoneStep">
+                    <div class="login-field">
+                        <label for="otpIdentifier">Mobile number</label>
+                        <input type="tel" id="otpIdentifier" name="mobile" autocomplete="tel" inputmode="tel" required>
+                    </div>
+                    <div class="login-error" id="otpError" role="status" aria-live="polite"></div>
+                    <button type="button" class="login-submit" id="sendOtpBtn">Request code</button>
+                </div>
+                <div id="otpCodeStep" hidden>
+                    <div class="login-field">
+                        <label for="otpCode">One-time code</label>
+                        <input type="text" id="otpCode" name="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="Enter the code">
+                    </div>
+                    <div class="login-error" id="otpVerifyError" role="status" aria-live="polite"></div>
+                    <button type="button" class="login-submit" id="verifyOtpBtn">Verify and sign in</button>
+                    <button type="button" class="login-link" id="resendOtpBtn" disabled>Request a new code in 30s</button>
+                    <button type="button" class="login-link" id="changeOtpMobile">Change mobile number</button>
+                </div>
+            </form>
+            <button type="button" class="login-link" id="showPasswordLogin">Use password instead</button>
+
+            <form id="loginForm" hidden>
                 <div class="login-field">
                     <label for="username">Username</label>
                     <input type="text" id="username" name="username" autocomplete="username" required>
@@ -164,6 +205,7 @@
                 <div class="login-error" id="loginError"></div>
                 <button type="submit" class="login-submit" id="loginSubmit">Sign in</button>
             </form>
+            <button type="button" class="login-link" id="showOtpLogin" hidden>Use one-time code</button>
         </div>
     </div>
 
@@ -171,6 +213,146 @@
         const form = document.getElementById("loginForm");
         const errorBox = document.getElementById("loginError");
         const submitBtn = document.getElementById("loginSubmit");
+        const otpForm = document.getElementById("otpForm");
+        const otpPhoneStep = document.getElementById("otpPhoneStep");
+        const otpCodeStep = document.getElementById("otpCodeStep");
+        const otpError = document.getElementById("otpError");
+        const otpVerifyError = document.getElementById("otpVerifyError");
+        const passwordFallback = document.getElementById("showPasswordLogin");
+        const otpFallback = document.getElementById("showOtpLogin");
+
+        // OTP requests go through the Commission backend so the WhatsApp API
+        // session ID and OTP signing secret never reach the browser.
+        const otpIdentifier = document.getElementById("otpIdentifier");
+        const otpCode = document.getElementById("otpCode");
+        const sendOtpBtn = document.getElementById("sendOtpBtn");
+        const verifyOtpBtn = document.getElementById("verifyOtpBtn");
+        const resendOtpBtn = document.getElementById("resendOtpBtn");
+        let resendTimer = null;
+
+        function startOtpResendCountdown(seconds) {
+            clearInterval(resendTimer);
+            let remaining = seconds;
+            resendOtpBtn.disabled = true;
+            resendOtpBtn.textContent = `Request a new code in ${remaining}s`;
+            resendTimer = setInterval(() => {
+                remaining -= 1;
+                if (remaining <= 0) {
+                    clearInterval(resendTimer);
+                    resendTimer = null;
+                    resendOtpBtn.disabled = false;
+                    resendOtpBtn.textContent = "Request a new code";
+                } else {
+                    resendOtpBtn.textContent = `Request a new code in ${remaining}s`;
+                }
+            }, 1000);
+        }
+
+        async function requestOtp() {
+            const mobile = otpIdentifier.value.trim();
+            if (!mobile) {
+                otpIdentifier.reportValidity();
+                return;
+            }
+            otpError.textContent = "";
+            otpVerifyError.textContent = "";
+            const button = otpCodeStep.hidden ? sendOtpBtn : resendOtpBtn;
+            const oldLabel = button.textContent;
+            button.disabled = true;
+            button.textContent = "Sending…";
+            try {
+                const res = await fetch("/api/auth/otp/request", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ mobile })
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    const target = otpCodeStep.hidden ? otpError : otpVerifyError;
+                    target.textContent = data.error || "Could not send the code.";
+                    return;
+                }
+                otpPhoneStep.hidden = true;
+                otpCodeStep.hidden = false;
+                otpCode.focus();
+                startOtpResendCountdown(Number(data.expires_in) || 30);
+            } catch (err) {
+                const target = otpCodeStep.hidden ? otpError : otpVerifyError;
+                target.textContent = "Could not reach the sign-in service. Try again.";
+            } finally {
+                button.disabled = false;
+                if (button === resendOtpBtn && resendTimer) {
+                    // Keep the countdown lock after a successful resend.
+                    button.disabled = true;
+                } else {
+                    button.textContent = oldLabel;
+                }
+            }
+        }
+
+        sendOtpBtn.addEventListener("click", requestOtp);
+        resendOtpBtn.addEventListener("click", requestOtp);
+        document.getElementById("changeOtpMobile").addEventListener("click", () => {
+            clearInterval(resendTimer);
+            resendTimer = null;
+            resendOtpBtn.disabled = true;
+            resendOtpBtn.textContent = "Request a new code in 30s";
+            otpCodeStep.hidden = true;
+            otpPhoneStep.hidden = false;
+            otpVerifyError.textContent = "";
+            otpCode.value = "";
+            otpIdentifier.focus();
+        });
+        async function verifyOtp() {
+            if (!/^\d{6}$/.test(otpCode.value.trim())) {
+                otpCode.setCustomValidity("Enter the six-digit code.");
+                otpCode.reportValidity();
+                otpCode.setCustomValidity("");
+                return;
+            }
+            otpVerifyError.textContent = "";
+            verifyOtpBtn.disabled = true;
+            verifyOtpBtn.textContent = "Verifying…";
+            try {
+                const res = await fetch("/api/auth/otp/verify", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ mobile: otpIdentifier.value.trim(), otp: otpCode.value.trim() })
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    otpVerifyError.textContent = data.error || "Code verification failed.";
+                    return;
+                }
+                window.location.href = nextUrl();
+            } catch (err) {
+                otpVerifyError.textContent = "Could not reach the sign-in service. Try again.";
+            } finally {
+                verifyOtpBtn.disabled = false;
+                verifyOtpBtn.textContent = "Verify and sign in";
+            }
+        }
+        verifyOtpBtn.addEventListener("click", verifyOtp);
+        otpCode.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") {
+                e.preventDefault();
+                verifyOtp();
+            }
+        });
+        passwordFallback.addEventListener("click", () => {
+            otpForm.hidden = true;
+            passwordFallback.hidden = true;
+            form.hidden = false;
+            otpFallback.hidden = false;
+            document.getElementById("username").focus();
+        });
+        otpFallback.addEventListener("click", () => {
+            form.hidden = true;
+            otpFallback.hidden = true;
+            otpForm.hidden = false;
+            passwordFallback.hidden = false;
+            document.getElementById("otpIdentifier").focus();
+        });
 
         const passwordInput = document.getElementById("password");
         const toggleBtn = document.getElementById("togglePassword");

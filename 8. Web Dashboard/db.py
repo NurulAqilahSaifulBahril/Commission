@@ -117,6 +117,7 @@ def init_db() -> None:
                 username TEXT NOT NULL UNIQUE,
                 password_hash TEXT NOT NULL,
                 role TEXT NOT NULL CHECK (role IN ('admin', 'staff')),
+                phone_number TEXT,
                 is_active INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL
             );
@@ -596,6 +597,9 @@ def init_db() -> None:
             -- A person's name beside the login, shown on the Admin page. Blank
             -- for accounts made before it existed until an admin fills it in.
             ALTER TABLE users ADD COLUMN IF NOT EXISTS name TEXT;
+            -- Mobile number used to identify accounts eligible for OTP login.
+            ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_number TEXT;
+            ALTER TABLE users ADD COLUMN IF NOT EXISTS otp_last_step BIGINT;
             -- The menu pages a staff account may open, comma-separated page
             -- keys (auth.PAGES). NULL = every page its role allows.
             ALTER TABLE users ADD COLUMN IF NOT EXISTS pages TEXT;
@@ -743,22 +747,46 @@ def get_user_by_id(user_id: int) -> dict[str, Any] | None:
 def list_users() -> list[dict[str, Any]]:
     with _connect() as conn:
         return conn.execute(
-            "SELECT id, username, name, role, is_active, created_at, pages FROM users ORDER BY created_at ASC"
+            "SELECT id, username, name, role, phone_number, is_active, created_at, pages FROM users ORDER BY created_at ASC"
         ).fetchall()
 
 
-def create_user(username: str, password_hash: str, role: str, name: str | None = None) -> int:
+def list_active_otp_users() -> list[dict[str, Any]]:
+    """Active accounts with a mobile number saved by an admin."""
+    with _connect() as conn:
+        return conn.execute(
+            "SELECT * FROM users WHERE is_active = 1 AND NULLIF(BTRIM(phone_number), '') IS NOT NULL"
+        ).fetchall()
+
+
+def consume_otp_step(user_id: int, step: int) -> bool:
+    """Mark a time-based OTP step used once, across app workers/instances."""
+    with _lock, _connect() as conn:
+        row = conn.execute(
+            """UPDATE users SET otp_last_step = %s
+               WHERE id = %s AND is_active = 1
+                 AND NULLIF(BTRIM(phone_number), '') IS NOT NULL
+                 AND (otp_last_step IS NULL OR otp_last_step < %s)
+               RETURNING id""",
+            (int(step), int(user_id), int(step)),
+        ).fetchone()
+        return row is not None
+
+
+def create_user(username: str, password_hash: str, role: str, name: str | None = None,
+                phone_number: str | None = None) -> int:
     with _lock, _connect() as conn:
         cur = conn.execute(
-            "INSERT INTO users (username, name, password_hash, role, is_active, created_at) VALUES (%s, %s, %s, %s, 1, %s) RETURNING id",
-            (username, name or None, password_hash, role, _now()),
+            "INSERT INTO users (username, name, phone_number, password_hash, role, is_active, created_at) VALUES (%s, %s, %s, %s, %s, 1, %s) RETURNING id",
+            (username, name or None, phone_number or None, password_hash, role, _now()),
         )
         return cur.fetchone()["id"]
 
 
 def update_user(user_id: int, *, username: str | None = None, password_hash: str | None = None,
                  role: str | None = None, is_active: bool | None = None,
-                 name: str | None = None, pages: str | None = None) -> None:
+                 name: str | None = None, phone_number: str | None = None,
+                 pages: str | None = None) -> None:
     fields = []
     values: list[Any] = []
     if pages is not None:
@@ -772,6 +800,10 @@ def update_user(user_id: int, *, username: str | None = None, password_hash: str
         # "" clears it: stored as NULL, shown as a dash.
         fields.append("name = %s")
         values.append(name or None)
+    if phone_number is not None:
+        # "" clears it: accounts without a saved mobile are not OTP-eligible.
+        fields.append("phone_number = %s")
+        values.append(phone_number or None)
     if password_hash is not None:
         fields.append("password_hash = %s")
         values.append(password_hash)

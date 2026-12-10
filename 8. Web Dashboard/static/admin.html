@@ -39,13 +39,16 @@
            one thing you went to that row to click -- Reactivate especially.
            Dimming them made the only live control look disabled. */
         tr.inactive-row td.row-actions { opacity: 1; }
+        tr.inactive-row td.status-col { opacity: 1; }
+        tr.inactive-row td.status-col .admin-status-select { opacity: 1; }
         .users-header-right { display: flex; align-items: center; gap: 12px; }
         .show-inactive { font-size: 13px; color: var(--text-muted); display: flex; align-items: center; gap: 6px; cursor: pointer; }
         /* Name: edited in place (Electron has no prompt()). The pencil stays
            at full strength on an inactive row for the same reason as above. */
-        /* The Edit button sits at the right edge of the column, so the buttons
-           line up down the table whatever the length of each name. */
+        /* The Name cell itself is the edit control. */
         .name-cell { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+        .name-cell-edit { min-height: 28px; cursor: text; }
+        .name-cell-edit:hover .name-text { color: var(--accent-blue); }
         .name-cell .name-edit { flex: 0 0 auto; }
         .name-cell .name-empty { color: var(--text-muted); }
         .name-cell .name-edit { padding: 2px 8px; font-size: 12px; }
@@ -53,6 +56,21 @@
             border-radius: 6px; outline: none; min-width: 160px; }
         tr.inactive-row td.name-col { opacity: 1; }
         tr.inactive-row td.name-col .name-text { opacity: 0.5; }
+        .phone-cell { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+        .phone-cell .phone-text { white-space: nowrap; }
+        .phone-cell .phone-empty { color: var(--text-muted); }
+        .phone-cell-edit { min-height: 28px; cursor: text; }
+        .phone-cell-edit:hover .phone-text { color: var(--accent-blue); }
+        .phone-cell input { padding: 6px 8px; font-size: 13px; border: 1px solid var(--accent-blue);
+            border-radius: 6px; outline: none; min-width: 140px; }
+        .admin-role-select { padding: 6px 10px; border: 1px solid var(--border-color); border-radius: 6px;
+            background: #f8fafc; color: var(--text-main); font-size: 13px; cursor: pointer; }
+        .admin-role-select:focus { outline: 2px solid rgba(37, 99, 235, 0.25); border-color: var(--accent-blue); }
+        .admin-status-select { padding: 6px 10px; border: 1px solid transparent; border-radius: 6px;
+            color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; }
+        .admin-status-select.is-active { background: #15803d; }
+        .admin-status-select.is-deactivated { background: #b91c1c; }
+        .admin-status-select:focus { outline: 2px solid rgba(37, 99, 235, 0.25); border-color: var(--accent-blue); }
         .audit-filters { padding: 20px 24px 0; }
         .audit-filters select {
             background-color: #f8fafc; border: 1px solid var(--border-color); border-radius: 8px;
@@ -126,7 +144,7 @@
             <header class="content-header">
                 <div class="header-title">
                     <h1>Admin</h1>
-                    <p id="subHeader">Manage accounts and review the audit log</p>
+            <p id="subHeader">Manage accounts, OTP mobile numbers, and the audit log</p>
                 </div>
             </header>
 
@@ -152,6 +170,10 @@
                             <input type="text" id="newName" placeholder="e.g. Nurul Aqilah">
                         </div>
                         <div class="filter-group">
+                            <label for="newPhoneNumber">Phone number</label>
+                            <input type="tel" id="newPhoneNumber" placeholder="e.g. 019 123 4567" autocomplete="tel">
+                        </div>
+                        <div class="filter-group">
                             <label for="newPassword">Password</label>
                             <input type="password" id="newPassword" placeholder="min 6 characters">
                         </div>
@@ -168,7 +190,7 @@
                     <div class="table-container">
                         <table class="dashboard-table" style="table-layout: auto;">
                             <thead>
-                                <tr><th>Username</th><th>Name</th><th>Role</th><th>Page Access</th><th>Status</th><th>Created</th><th>Actions</th></tr>
+                                <tr><th>Username</th><th>Name</th><th>Role</th><th title="Only accounts with a saved phone number are eligible for OTP sign-in">Phone number</th><th>Page Access</th><th>Status</th><th>Created</th><th>Password</th></tr>
                             </thead>
                             <tbody id="usersBody"></tbody>
                         </table>
@@ -236,7 +258,7 @@
         </div>
     </div>
 
-    <script src="/static/admin.js?v=20261028-pages"></script>
+    <script src="/static/admin.js?v=20261210-status-colors"></script>
     <script src="/static/sidebar_toggle.js?v=20261014-2"></script>
     <script src="/static/greeting.js?v=20261028-pages"></script>
 </body>

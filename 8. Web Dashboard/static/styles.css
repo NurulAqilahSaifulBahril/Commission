@@ -4702,8 +4702,9 @@ body {
 }
 
 .fr-list .fr-collected-detail {
-    cursor: help;
+    cursor: pointer;
     text-decoration: underline dotted var(--text-muted, #64748b);
+    touch-action: manipulation;
 }
 
 .fr-list .fr-collected-detail:hover,
@@ -4746,6 +4747,7 @@ body {
 .fr-collected-modal-body {
     display: block;
     overflow: auto;
+    -webkit-overflow-scrolling: touch;
 }
 
 .fr-collected-modal-body .sr-tip-table {
@@ -4753,6 +4755,11 @@ body {
 }
 
 @media (max-width: 600px) {
+    .fr-collected-modal-content {
+        width: calc(100vw - 16px);
+        max-height: calc(100dvh - 16px);
+    }
+
     .fr-collected-modal-content #frCollectedPdf {
         width: 38px;
         height: 38px;
@@ -4770,6 +4777,12 @@ body {
     .fr-collected-modal-content #frCollectedPdf .share-icon {
         width: 19px;
         height: 19px;
+    }
+}
+
+@media (hover: none), (pointer: coarse) {
+    .fr-collected-tip {
+        display: none !important;
     }
 }
 

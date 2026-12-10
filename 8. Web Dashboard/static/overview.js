@@ -9,6 +9,11 @@
     let frCollectedTip = null;
     let frCollectedTipTimer = null;
     let frActiveCollectedCell = null;
+    // Phones should open the full details dialog on tap. The compact hover
+    // preview is reserved for devices with a real hover pointer.
+    const frCollectedHoverEnabled = window.matchMedia
+        ? window.matchMedia("(hover: hover) and (pointer: fine)").matches
+        : true;
 
     // The shared, no-login copy at /leaderboard?key=... (user, 2026-12-07)
     // reads the same data through the key instead of a login.
@@ -400,7 +405,7 @@
                             year, through }) - 1
                         : -1;
                     const detailAttrs = detailIndex >= 0
-                        ? ` fr-collected-detail" data-fr-collected="${detailIndex}" tabindex="0" title="Hover to view collected payment by case"`
+                        ? ` fr-collected-detail" data-fr-collected="${detailIndex}" tabindex="0" role="button" aria-haspopup="dialog" aria-label="View collected payment by case for ${escapeHtml(titleCase(r.agent))}" title="Click to view collected payment by case"`
                         : `"`;
                     return `
                 <div class="top-row">
@@ -506,21 +511,23 @@
         ["frIntList", "frOutList"].forEach(id => {
             const box = document.getElementById(id);
             if (!box) return;
-            box.addEventListener("mouseover", e => {
-                const cell = e.target.closest(".fr-collected[data-fr-collected]");
-                if (cell && !cell.contains(e.relatedTarget)) showFrCollectedTip(cell);
-            });
-            box.addEventListener("mouseout", e => {
-                const cell = e.target.closest(".fr-collected[data-fr-collected]");
-                if (cell && !cell.contains(e.relatedTarget) && !frCollectedTip.contains(e.relatedTarget)) {
-                    deferHideFrCollectedTip();
-                }
-            });
-            box.addEventListener("focusin", e => {
-                const cell = e.target.closest(".fr-collected[data-fr-collected]");
-                if (cell) showFrCollectedTip(cell);
-            });
-            box.addEventListener("focusout", deferHideFrCollectedTip);
+            if (frCollectedHoverEnabled) {
+                box.addEventListener("mouseover", e => {
+                    const cell = e.target.closest(".fr-collected[data-fr-collected]");
+                    if (cell && !cell.contains(e.relatedTarget)) showFrCollectedTip(cell);
+                });
+                box.addEventListener("mouseout", e => {
+                    const cell = e.target.closest(".fr-collected[data-fr-collected]");
+                    if (cell && !cell.contains(e.relatedTarget) && !frCollectedTip.contains(e.relatedTarget)) {
+                        deferHideFrCollectedTip();
+                    }
+                });
+                box.addEventListener("focusin", e => {
+                    const cell = e.target.closest(".fr-collected[data-fr-collected]");
+                    if (cell) showFrCollectedTip(cell);
+                });
+                box.addEventListener("focusout", deferHideFrCollectedTip);
+            }
             box.addEventListener("click", e => {
                 const cell = e.target.closest(".fr-collected[data-fr-collected]");
                 if (!cell) return;
