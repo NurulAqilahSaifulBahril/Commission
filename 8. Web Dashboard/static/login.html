@@ -150,6 +150,8 @@
             cursor: pointer;
         }
         .login-link:hover { text-decoration: underline; }
+        .login-link:disabled { color: var(--text-muted); cursor: default; }
+        .login-link:disabled:hover { text-decoration: none; }
         .login-page [hidden] { display: none !important; }
     </style>
 </head>
@@ -176,7 +178,6 @@
                     <div class="login-error" id="otpVerifyError" role="status" aria-live="polite"></div>
                     <button type="button" class="login-submit" id="verifyOtpBtn">Verify and sign in</button>
                     <button type="button" class="login-link" id="resendOtpBtn" disabled>Request a new code in 30s</button>
-                    <button type="button" class="login-link" id="changeOtpMobile">Change mobile number</button>
                 </div>
             </form>
             <button type="button" class="login-link" id="showPasswordLogin">Use password instead</button>
@@ -292,17 +293,6 @@
 
         sendOtpBtn.addEventListener("click", requestOtp);
         resendOtpBtn.addEventListener("click", requestOtp);
-        document.getElementById("changeOtpMobile").addEventListener("click", () => {
-            clearInterval(resendTimer);
-            resendTimer = null;
-            resendOtpBtn.disabled = true;
-            resendOtpBtn.textContent = "Request a new code in 30s";
-            otpCodeStep.hidden = true;
-            otpPhoneStep.hidden = false;
-            otpVerifyError.textContent = "";
-            otpCode.value = "";
-            otpIdentifier.focus();
-        });
         async function verifyOtp() {
             if (!/^\d{6}$/.test(otpCode.value.trim())) {
                 otpCode.setCustomValidity("Enter the six-digit code.");

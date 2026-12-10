@@ -2123,8 +2123,7 @@ def request_login_otp():
 
     step = int(time.time() // OTP_STEP_SECONDS)
     code = _otp_code(phone, step)
-    message = (f"Your Eternalgy Commission Portal OTP is {code}. "
-               "It changes every 30 seconds. Do not share this code.")
+    message = f"Your Eternalgy Commission Portal verification code is {code}"
     body = json.dumps({"sessionId": WHATSAPP_OTP_SESSION_ID,
                        "to": phone, "text": message}).encode("utf-8")
     api_request = UrlRequest(
