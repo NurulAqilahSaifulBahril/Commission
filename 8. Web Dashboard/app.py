@@ -6980,7 +6980,6 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
     with ThreadPoolExecutor(max_workers=4) as ex:
         f_roles = ex.submit(_with_replay, _sales_report_role_index)
         f_payments = ex.submit(_with_replay, _sales_report_payments, year, last_month)
-        f_collected = ex.submit(_with_replay, _sales_report_collected_payments, year, last_month)
         f_payment_rows = ex.submit(_with_replay, _sales_report_payment_rows, year, last_month)
         f_case_dates = ex.submit(_with_replay, _sales_report_case_dates, year)
         f_carryover = ex.submit(_with_replay, _sales_report_carryover, year)
@@ -6994,7 +6993,6 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
         # the request the way it did when these ran in a straight line.
         roles = f_roles.result()
         payments = f_payments.result()
-        collected_rows = f_collected.result()
         payment_rows = f_payment_rows.result()
         case_dates = f_case_dates.result()
         ep_windows = _ep_multiplier_windows()
@@ -7005,6 +7003,12 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
         deleted = f_deleted.result()
         line_adj = f_lines.result()
         solar_ev = f_solar.result()
+    # Collected-payment attribution can change when an invoice's linked agent
+    # is corrected in prod_main. Run this query after the replayed workers
+    # finish: query_replay's replay flag is shared across threads, so running
+    # it beside those workers could still serve an old agent/payment result.
+    # The function has its own short-lived cache, cleared after a full sync.
+    collected_rows = _sales_report_collected_payments(year, last_month)
     # The multiplier is a first-half device. A report that runs into July or
     # beyond applies none at all.
     multiplier_in_period = last_month <= SALES_REPORT_SPLIT_MONTH
@@ -8514,8 +8518,8 @@ def _sales_report_collected_pdf(agent: str, cases: list[dict], total) -> bytes:
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
     from reportlab.lib.units import mm
-    from reportlab.platypus import (KeepTogether, Paragraph, SimpleDocTemplate,
-                                    Spacer, Table, TableStyle)
+    from reportlab.platypus import (KeepTogether, PageBreak, Paragraph,
+                                    SimpleDocTemplate, Spacer, Table, TableStyle)
     from xml.sax.saxutils import escape
 
     money = lambda value: f"RM {Decimal(str(value or 0)):,.2f}"
@@ -8532,6 +8536,15 @@ def _sales_report_collected_pdf(agent: str, cases: list[dict], total) -> bytes:
                                  textColor=colors.white, fontName="Helvetica-Bold")
     total_center = ParagraphStyle("CollectedTotalCenter", parent=center,
                                   textColor=colors.white, fontName="Helvetica-Bold")
+    summary_title = ParagraphStyle("CollectedSummaryTitle", parent=base["Heading2"],
+                                   alignment=TA_LEFT, fontSize=13, leading=16,
+                                   spaceAfter=0)
+    summary_header = ParagraphStyle("CollectedSummaryHeader", parent=center,
+                                    fontName="Helvetica-Bold")
+    summary_cell = ParagraphStyle("CollectedSummaryCell", parent=cell,
+                                  fontSize=8, leading=8)
+    summary_center = ParagraphStyle("CollectedSummaryCenter", parent=summary_cell,
+                                    alignment=TA_CENTER)
     para = lambda value, style=cell: Paragraph(escape(str(value or "")), style)
     logo_path = Path(__file__).resolve().parent / "static" / "logo.jpg"
     logo_width = 30 * mm
@@ -8631,6 +8644,47 @@ def _sales_report_collected_pdf(agent: str, cases: list[dict], total) -> bytes:
         table.setStyle(TableStyle(styles))
         return table
 
+    def make_customer_summary_table():
+        customer_totals = {}
+        customer_names = {}
+        for item in cases:
+            name = " ".join(str(item.get("n") or "(unknown)").split())
+            key = name.casefold()
+            customer_names.setdefault(key, name.upper())
+            customer_totals[key] = customer_totals.get(key, Decimal("0")) + Decimal(
+                str(item.get("c") or 0))
+
+        summary_widths = [doc.width * 0.72, doc.width * 0.28]
+        rows = [[para("Customer", summary_header),
+                 para("Collected", summary_header)]]
+        for key in sorted(customer_totals, key=lambda k: customer_names[k].casefold()):
+            rows.append([para(customer_names[key], summary_cell),
+                         para(money(customer_totals[key]), summary_center)])
+        total_row = len(rows)
+        rows.append([para(f"Total ({len(customer_totals)} customers)", total_label),
+                     para(money(sum(customer_totals.values(), Decimal("0"))), total_center)])
+
+        table = Table(rows, colWidths=summary_widths, repeatRows=1, hAlign="LEFT")
+        styles = [
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("ALIGN", (1, 0), (1, -1), "CENTER"),
+            ("LINEBELOW", (0, 0), (-1, 0), 1.4, colors.HexColor("#1e3a5f")),
+            ("LINEABOVE", (0, 1), (-1, 1), 0.7, colors.HexColor("#94a3b8")),
+            ("LINEABOVE", (0, total_row), (-1, total_row), 0.8,
+             colors.HexColor("#94a3b8")),
+            ("LINEBELOW", (0, total_row), (-1, total_row), 0.35,
+             colors.HexColor("#cbd5e1")),
+            ("BACKGROUND", (0, total_row), (-1, total_row), colors.HexColor("#0f1922")),
+            ("TEXTCOLOR", (0, total_row), (-1, total_row), colors.white),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 5),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+            ("TOPPADDING", (0, 0), (-1, -1), 2),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+        ]
+        table.setStyle(TableStyle(styles))
+        return table
+
     story = []
     if grouped:
         first_month = KeepTogether([Spacer(1, 12 * mm), title_row, Spacer(1, 4 * mm),
@@ -8644,6 +8698,9 @@ def _sales_report_collected_pdf(agent: str, cases: list[dict], total) -> bytes:
         story.append(KeepTogether([Spacer(1, 4 * mm), make_total_table()]))
     else:
         story.extend([Spacer(1, 12 * mm), title_row, Spacer(1, 4 * mm), make_total_table()])
+    story.extend([PageBreak(), Spacer(1, 8 * mm),
+                  para("Collected Payment Summary by Customer", summary_title),
+                  Spacer(1, 3 * mm), make_customer_summary_table()])
     doc.build(story, onFirstPage=draw_page_header)
     return buf.getvalue()
 
