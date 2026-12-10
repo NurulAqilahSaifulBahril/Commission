@@ -8576,7 +8576,7 @@ def _sales_report_collected_pdf(agent: str, cases: list[dict], total) -> bytes:
             pct = item.get("pc")
             rows.append([
                 para(item.get("mo")),
-                para(item.get("n") or "(unknown)"),
+                para(str(item.get("n") or "(unknown)").upper()),
                 para(item.get("inv"), center),
                 para(item.get("payment_count") or 0, center),
                 para(item.get("last_paid") or "—", center),
