@@ -4065,7 +4065,6 @@
             if (months.includes(viewYm)) sel.value = viewYm;
         }
         renderNfpList();
-        loadNfpSheetStatus();
         document.getElementById("nfpListCard").scrollIntoView({ behavior: "smooth", block: "start" });
     }
 
@@ -4100,38 +4099,6 @@
         const months = Object.entries(diff.by_month || {})
             .map(([m, n]) => `${fmtMonth(m)} (${n})`).join(", ");
         return `${parts.join(", ")}${months ? ` — ${months}` : ""}`;
-    }
-
-    /** The daily check: does the stored list still match the Google Sheet? */
-    async function loadNfpSheetStatus(refresh) {
-        const box = document.getElementById("nfpSheetStatus");
-        if (!box) return;
-        box.style.display = "";
-        box.innerHTML = refresh ? "Checking the Google Sheet…" : (box.innerHTML || "Checking the Google Sheet…");
-        let s;
-        try {
-            const res = await api(`/api/nfp-prices/google-check${refresh ? "?refresh=1" : ""}`);
-            s = await res.json();
-        } catch (e) {
-            box.innerHTML = `<span style="color:#b91c1c;">Could not check the Google Sheet: ${escapeHtml(e.message || "")}</span>`;
-            return;
-        }
-        const recheck = ` <a href="#" id="nfpSheetRecheck">Check again</a>`;
-        if (s.error) {
-            box.innerHTML = `<span style="color:#b91c1c;">Could not read the Google Sheet (${escapeHtml(s.error)}).</span>${recheck}`;
-        } else if (s.in_sync) {
-            box.innerHTML = `<span style="color:#16a34a;">✓ Matches the Google Sheet</span> — every price for ` +
-                `${s.months.length} months, checked ${escapeHtml(s.checked_at)}.${recheck}`;
-        } else {
-            box.innerHTML = `<span style="color:#b45309; font-weight:600;">⚠ Differs from the Google Sheet</span> — ` +
-                `${escapeHtml(nfpDiffCounts(s))}. Checked ${escapeHtml(s.checked_at)}.` +
-                (isAdmin ? " Use Sync from Google Sheet to review and apply." : " An admin can apply it with Sync from Google Sheet.") +
-                recheck;
-        }
-        document.getElementById("nfpSheetRecheck")?.addEventListener("click", (ev) => {
-            ev.preventDefault();
-            loadNfpSheetStatus(true);
-        });
     }
 
     // Power System per price row: within a month, a 650W table whose panel counts
@@ -5816,7 +5783,6 @@
             const diff = data.diff;
             if (diff.in_sync) {
                 box.innerHTML = `<span style="color:#16a34a;">✓ Already matches the Google Sheet — nothing to change.</span>`;
-                loadNfpSheetStatus(true);
                 return;
             }
             const more = diff.changed > diff.examples.length
@@ -5849,7 +5815,6 @@
                         `${result.months.length} months (replaced ${result.replaced}). Commission cache cleared.</span>`;
                     nfpPricesCache = null;
                     showNfpList();
-                    loadNfpSheetStatus(true);
                 } catch (e) {
                     box.innerHTML = `<span style="color:#dc2626;">${escapeHtml(e.message)}</span>`;
                 }
