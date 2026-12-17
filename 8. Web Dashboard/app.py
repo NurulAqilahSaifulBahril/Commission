@@ -3936,6 +3936,9 @@ TOP_PRODUCERS_N = 5
 # (user's choice, same day).
 TOP_ROOKIE_JOINED_FROM = "2025-10-01"
 TOP_ROOKIE_N = 5
+# Left off Top Rookie by hand (user, 17 Dec 2026: "remove olivier from top
+# rookie"). Matched on the start of the space-stripped display name.
+TOP_ROOKIE_EXCLUDED = ("olivierkoh", "oliverkoh")
 _FIRST_SALE_CACHE: dict = {}
 
 
@@ -4226,6 +4229,9 @@ def _overview_top_rookies(agents) -> dict | None:
         first = firsts.get(str(a.get("agent") or ""))
         ans = float(a.get("acc_ans") or 0)
         if not first or first < TOP_ROOKIE_JOINED_FROM or ans <= 0:
+            continue
+        key = _normalize_search_text(str(a.get("agent") or ""))
+        if any(key.startswith(x) for x in TOP_ROOKIE_EXCLUDED):
             continue
         rookies.append({"agent": a.get("agent") or "", "channel": a.get("channel") or "",
                         "ans": round(ans, 2), "cases": int(a.get("acc_noc") or 0),
