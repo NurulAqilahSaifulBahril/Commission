@@ -88,9 +88,9 @@
         "Total Sales":
             "<b>Total Sales</b>Sum of every agent's sales value in the Commission Report for the period, Internal and Outsource together. Shown in millions (m) or thousands (k).",
         "Total Collected Payment":
-            "<b>Total Collected Payment</b>Every payment received in the period, by payment date (Malaysia time), on any invoice that is not deleted, whatever year the invoice is from.",
+            "<b>Total Collected Payment</b>Every payment received in the period, by payment date (Malaysia time), on any invoice that is not deleted, whatever year the invoice is from. EPP is not included.",
         mdpcList:
-            `<b>Million Dollar Producer Club</b>Agents whose Sales Report Collected Payment reaches RM 1,000,000. Collected Payment = cash received on the year's invoices, ${SR_PERIOD}. Biggest first.`,
+            `<b>Million Dollar Producer Club</b>Agents whose Sales Report Collected Payment reaches RM 1,000,000. Collected Payment = cash received on the year's invoices, less EPP, ${SR_PERIOD}. Biggest first.`,
         tpIntList:
             `<b>Top Producers · Internal</b>Internal agents ranked by Sales Report ACC ANS (the TOTAL column), ${SR_PERIOD}. Top 5. Cases = Sales Report ACC number of cases. ${ANS_NOTE}`,
         tpOutList:
@@ -400,19 +400,25 @@
                     <span class="tp-cases">Cases</span>
                 </div>` + rows.map((r, i) => {
                     const detailRows = Array.isArray(r.collected_cases) ? r.collected_cases : [];
-                    const detailIndex = detailRows.length
+                    const ansRows = Array.isArray(r.ans_cases) ? r.ans_cases : [];
+                    const detailIndex = (detailRows.length || ansRows.length)
                         ? frCollectedDetails.push({ agent: r.agent, collected: r.collected, cases: detailRows,
-                            year, through }) - 1
+                            ans: r.ans, ansCases: ansRows, year, through, channel: label }) - 1
                         : -1;
-                    const detailAttrs = detailIndex >= 0
+                    // ANS cell: the cases behind it (user, 2026-12-18) -- a
+                    // hover on a desktop, a pop-up on a tap (phones).
+                    const ansAttrs = ansRows.length
+                        ? ` fr-collected-detail" data-fr-ans="${detailIndex}" tabindex="0" role="button" aria-haspopup="dialog" aria-label="View ANS by case for ${escapeHtml(titleCase(r.agent))}" title="Click to view ANS by case"`
+                        : `"`;
+                    const detailAttrs = detailRows.length
                         ? ` fr-collected-detail" data-fr-collected="${detailIndex}" tabindex="0" role="button" aria-haspopup="dialog" aria-label="View collected payment by case for ${escapeHtml(titleCase(r.agent))}" title="Click to view collected payment by case"`
                         : `"`;
                     return `
-                <div class="top-row">
+                <div class="top-row fr-agent-row" data-fr-detail="${detailIndex}">
                     <span class="top-rank rank-circle${i === 0 ? " rank-first" : ""}">${i + 1}</span>
                     <span class="top-name">${escapeHtml(titleCase(r.agent))}</span>
                     <span class="fr-branch">${escapeHtml(frBranch(r.branch))}</span>
-                    <span class="top-amt tp-ans">${fmtRM(r.ans)}</span>
+                    <span class="top-amt tp-ans${ansAttrs}>${fmtRM(r.ans)}</span>
                     <span class="fr-collected${detailAttrs}>${r.collected == null ? "-" : fmtRM(r.collected)}</span>
                     <span class="tp-cases">${r.cases}</span>
                 </div>`;
@@ -420,6 +426,77 @@
         };
         fill("frIntList", "frIntRule", "Internal", data && data.internal);
         fill("frOutList", "frOutRule", "Outsource", data && data.outsource);
+        runLeaderboardSearch();
+    }
+
+    /** Customer / invoice search (user, 2026-12-18): matches the period's
+     *  Collected cases by customer name or invoice number (spaces, dashes
+     *  and case ignored), lists them with their agent, and narrows the Full
+     *  Ranking to the agents found. Clearing the box shows everyone again. */
+    const normSearch = s => String(s || "").toLowerCase().replace(/[\s\-_/.]+/g, "");
+
+    function runLeaderboardSearch() {
+        const input = document.getElementById("lbSearch");
+        const results = document.getElementById("lbSearchResults");
+        const clearBtn = document.getElementById("lbSearchClear");
+        if (!input || !results) return;
+        const raw = input.value.trim();
+        const q = normSearch(raw);
+        if (clearBtn) clearBtn.hidden = !raw;
+        const rows = document.querySelectorAll("#frIntList .fr-agent-row, #frOutList .fr-agent-row");
+        if (q.length < 2) {
+            results.hidden = true;
+            results.innerHTML = "";
+            rows.forEach(r => { r.hidden = false; });
+            return;
+        }
+        const hits = [];
+        const agentsHit = new Set();
+        frCollectedDetails.forEach((d, idx) => {
+            (d.cases || []).forEach(x => {
+                if (normSearch(x.n).includes(q) || normSearch(x.inv).includes(q)) {
+                    hits.push({ d, x });
+                    agentsHit.add(idx);
+                }
+            });
+        });
+        rows.forEach(r => { r.hidden = !agentsHit.has(Number(r.dataset.frDetail)); });
+        results.hidden = false;
+        if (!hits.length) {
+            results.innerHTML = `<div class="top-row"><span class="top-empty">No customer or invoice matches “${escapeHtml(raw)}” in this period's Collected cases.</span></div>`;
+            return;
+        }
+        hits.sort((a, b) => String(a.x.n || "").localeCompare(String(b.x.n || ""))
+            || (Number(a.x.ord) - Number(b.x.ord)));
+        const total = hits.reduce((s, h) => s + (Number(h.x.c) || 0), 0);
+        const body = hits.map(({ d, x }) => {
+            const pct = x.pc == null ? "—"
+                : `${Number(x.pc).toLocaleString("en-MY", { maximumFractionDigits: 1 })}%`;
+            return `<tr><td>${escapeHtml(titleCase(d.agent))}</td>`
+                + `<td>${escapeHtml(d.channel || "")}</td>`
+                + `<td>${escapeHtml(x.mo || "")}</td>`
+                + `<td class="sr-tip-cust">${escapeHtml(x.n || "(unknown)")}</td>`
+                + `<td class="sr-collected-center">${escapeHtml(x.inv || "")}</td>`
+                + `<td class="sr-collected-center">${escapeHtml(x.last_paid || "—")}</td>`
+                + `<td class="numeric sr-collected-center">${fmtRM(x.c)}</td>`
+                + `<td class="numeric sr-collected-center">${pct}</td></tr>`;
+        }).join("");
+        results.innerHTML = `<div class="lb-search-count">${hits.length} ${hits.length === 1 ? "case" : "cases"} · ${agentsHit.size} ${agentsHit.size === 1 ? "agent" : "agents"} · Collected ${fmtRM(total)} — Full Ranking below shows only these agents</div>
+            <div class="lb-search-scroll"><table class="sr-tip-table lb-search-table"><thead><tr><th>Agent</th><th>Channel</th><th>Month</th><th>Customer</th><th class="sr-collected-center">Invoice / line</th><th class="sr-collected-center">Last paid</th><th class="sr-collected-center">Collected</th><th class="sr-collected-center">% Payment</th></tr></thead>
+            <tbody>${body}</tbody></table></div>`;
+    }
+
+    function bindLeaderboardSearch() {
+        const input = document.getElementById("lbSearch");
+        if (!input) return;
+        let t = null;
+        input.addEventListener("input", () => { clearTimeout(t); t = setTimeout(runLeaderboardSearch, 150); });
+        const clearBtn = document.getElementById("lbSearchClear");
+        if (clearBtn) clearBtn.addEventListener("click", () => {
+            input.value = "";
+            runLeaderboardSearch();
+            input.focus();
+        });
     }
 
     /** Branch cell on the Full Ranking: the Sales Report's branch, "-" when
@@ -448,12 +525,49 @@
                 + `<td class="numeric sr-collected-center">${fmtRM(x.c)}</td>`
                 + `<td class="numeric sr-collected-center">${pct}</td></tr>`;
         }).join("") + (more
-            ? `<tr><td colspan="7" class="sr-tip-none">…and ${more} more ${more === 1 ? "case" : "cases"} — click for all</td></tr>` : "");
+            ? `<tr><td colspan="7" class="sr-tip-none">…and ${more} more ${more === 1 ? "case" : "cases"} — click the Collected amount to see all</td></tr>` : "");
         const paymentCount = allCases.reduce((sum, x) => sum + (Number(x.payment_count) || 0), 0);
         const detailTotal = allCases.reduce((sum, x) => sum + (Number(x.c) || 0), 0);
         return `<div class="sr-tip-head sr-collected-total-head"><span class="sr-collected-agent">${escapeHtml(titleCase(entry.agent))} — </span>Collected ${fmtRM(entry.collected)}, ${allCases.length} ${allCases.length === 1 ? "case" : "cases"}</div>
             <table class="sr-tip-table"><thead><tr><th>Month</th><th>Customer</th><th class="sr-collected-center">Invoice / line</th><th class="sr-collected-center">Payments</th><th class="sr-collected-center">Last paid</th><th class="sr-collected-center">Collected</th><th class="sr-collected-center">% Payment</th></tr></thead>
             <tbody>${rows}</tbody><tfoot><tr class="sr-tip-total"><td colspan="3">Total (${allCases.length} ${allCases.length === 1 ? "case" : "cases"})</td><td class="numeric sr-collected-center">${paymentCount}</td><td></td><td class="numeric sr-collected-center">${fmtRM(detailTotal)}</td><td></td></tr></tfoot></table>`;
+    }
+
+    /** ANS by case (user, 2026-12-18): the Sales Report cases behind the
+     *  Full Ranking's ANS cell -- Original Price when fully paid, otherwise
+     *  the full invoice total (EPP included). */
+    function frAnsTable(entry, full = false) {
+        const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        const allCases = (entry.ansCases || []).slice().sort((a, b) =>
+            (Number(a.m) - Number(b.m)) || String(a.n || "").localeCompare(String(b.n || "")));
+        const cases = full ? allCases : allCases.slice(0, 12);
+        const more = allCases.length - cases.length;
+        const rows = cases.map((x, i) => {
+            const samePrev = i > 0 && cases[i - 1].m === x.m;
+            const sameNext = i + 1 < cases.length && cases[i + 1].m === x.m;
+            const edges = `${samePrev ? "" : " sr-month-start"}${sameNext ? "" : " sr-month-end"}`;
+            return `<tr class="${edges.trim()}"><td>${escapeHtml(MON[(Number(x.m) || 1) - 1] || "")}</td>`
+                + `<td class="sr-tip-cust">${escapeHtml(x.n || "(unknown)")}</td>`
+                + `<td class="sr-collected-center">${escapeHtml(x.inv || "")}</td>`
+                + `<td class="sr-collected-center">${escapeHtml(x.k || "")}</td>`
+                + `<td class="sr-collected-center">${x.f ? "Original price" : "Full total"}</td>`
+                + `<td class="numeric sr-collected-center">${fmtRM(x.s)}</td></tr>`;
+        }).join("") + (more
+            ? `<tr><td colspan="6" class="sr-tip-none">…and ${more} more ${more === 1 ? "case" : "cases"} — click the ANS amount to see all</td></tr>` : "");
+        const total = allCases.reduce((sum, x) => sum + (Number(x.s) || 0), 0);
+        const n = allCases.length;
+        return `<div class="sr-tip-head sr-collected-total-head"><span class="sr-collected-agent">${escapeHtml(titleCase(entry.agent))} — </span>ANS ${fmtRM(entry.ans)}, ${n} ${n === 1 ? "case" : "cases"}</div>
+            <table class="sr-tip-table"><thead><tr><th>Month</th><th>Customer</th><th class="sr-collected-center">Invoice</th><th class="sr-collected-center">Line</th><th class="sr-collected-center">Counted at</th><th class="sr-collected-center">ANS</th></tr></thead>
+            <tbody>${rows}</tbody><tfoot><tr class="sr-tip-total"><td colspan="5">Total (${n} ${n === 1 ? "case" : "cases"})</td><td class="numeric sr-collected-center">${fmtRM(total)}</td></tr></tfoot></table>
+            <div class="sr-tip-none fr-ans-note">Original price = invoice total less EPP, when fully paid; otherwise the full total.</div>`;
+    }
+
+    // Which detail a Full Ranking cell opens: Collected or ANS.
+    const FR_DETAIL_SEL = ".fr-collected[data-fr-collected], .tp-ans[data-fr-ans]";
+    function frCellDetail(cell) {
+        const isAns = cell.dataset.frAns !== undefined;
+        const entry = frCollectedDetails[Number(isAns ? cell.dataset.frAns : cell.dataset.frCollected)];
+        return { entry, isAns };
     }
 
     function positionFrCollectedTip() {
@@ -472,11 +586,11 @@
     }
 
     function showFrCollectedTip(cell) {
-        const detail = frCollectedDetails[Number(cell.dataset.frCollected)];
+        const { entry: detail, isAns } = frCellDetail(cell);
         if (!detail || !frCollectedTip) return;
         clearTimeout(frCollectedTipTimer);
         frActiveCollectedCell = cell;
-        frCollectedTip.innerHTML = frCollectedTable(detail, false);
+        frCollectedTip.innerHTML = isAns ? frAnsTable(detail, false) : frCollectedTable(detail, false);
         frCollectedTip.hidden = false;
         frCollectedTip.style.display = "block";
         positionFrCollectedTip();
@@ -513,32 +627,32 @@
             if (!box) return;
             if (frCollectedHoverEnabled) {
                 box.addEventListener("mouseover", e => {
-                    const cell = e.target.closest(".fr-collected[data-fr-collected]");
+                    const cell = e.target.closest(FR_DETAIL_SEL);
                     if (cell && !cell.contains(e.relatedTarget)) showFrCollectedTip(cell);
                 });
                 box.addEventListener("mouseout", e => {
-                    const cell = e.target.closest(".fr-collected[data-fr-collected]");
+                    const cell = e.target.closest(FR_DETAIL_SEL);
                     if (cell && !cell.contains(e.relatedTarget) && !frCollectedTip.contains(e.relatedTarget)) {
                         deferHideFrCollectedTip();
                     }
                 });
                 box.addEventListener("focusin", e => {
-                    const cell = e.target.closest(".fr-collected[data-fr-collected]");
+                    const cell = e.target.closest(FR_DETAIL_SEL);
                     if (cell) showFrCollectedTip(cell);
                 });
                 box.addEventListener("focusout", deferHideFrCollectedTip);
             }
             box.addEventListener("click", e => {
-                const cell = e.target.closest(".fr-collected[data-fr-collected]");
+                const cell = e.target.closest(FR_DETAIL_SEL);
                 if (!cell) return;
-                openFrCollectedModal(frCollectedDetails[Number(cell.dataset.frCollected)]);
+                openFrCollectedModal(cell);
             });
             box.addEventListener("keydown", e => {
                 if (e.key !== "Enter" && e.key !== " ") return;
-                const cell = e.target.closest(".fr-collected[data-fr-collected]");
+                const cell = e.target.closest(FR_DETAIL_SEL);
                 if (!cell) return;
                 e.preventDefault();
-                openFrCollectedModal(frCollectedDetails[Number(cell.dataset.frCollected)]);
+                openFrCollectedModal(cell);
             });
         });
         document.addEventListener("scroll", hideFrCollectedTip, true);
@@ -548,12 +662,19 @@
 
     let frOpenCollectedEntry = null;
 
-    function openFrCollectedModal(entry) {
+    function openFrCollectedModal(cell) {
         const modal = document.getElementById("frCollectedModal");
+        const { entry, isAns } = frCellDetail(cell);
         if (!entry || !modal) return;
         frOpenCollectedEntry = entry;
         hideFrCollectedTip();
-        document.getElementById("frCollectedModalBody").innerHTML = frCollectedTable(entry, true);
+        const title = document.getElementById("frDetailModalTitle");
+        if (title) title.textContent = isAns ? "ANS by case" : "Collected payment by case";
+        // The PDF is the Collected Payment detail only.
+        const pdfBtn = document.getElementById("frCollectedPdf");
+        if (pdfBtn) pdfBtn.hidden = isAns;
+        document.getElementById("frCollectedModalBody").innerHTML =
+            isAns ? frAnsTable(entry, true) : frCollectedTable(entry, true);
         modal.style.display = "flex";
     }
 
@@ -806,6 +927,7 @@
         attachPanelTips();
         bindTouchTips();
         bindFullRankingCollectedTips();
+        bindLeaderboardSearch();
         const pdfBtn = document.getElementById("lbExportPdf");
         if (pdfBtn) pdfBtn.addEventListener("click", exportPdf);
 

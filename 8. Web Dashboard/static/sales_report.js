@@ -343,7 +343,7 @@
                 <th rowspan="2" class="sr-name">NAME</th>
                 <th rowspan="2">TYPE</th>
                 ${monthCols.join("")}
-                <th rowspan="2" title="Cash received this report year through the selected month, on invoices from any year. Credited to the agent linked to each invoice.">COLLECTED<br>PAYMENT</th>
+                <th rowspan="2" title="Cash received this report year through the selected month, on invoices from any year, less EPP. Credited to the agent linked to each invoice.">COLLECTED<br>PAYMENT</th>
                 <th colspan="2" class="sr-col-total">TOTAL</th>
                 <th colspan="2" class="sr-col-acc">ACC</th>
                 ${showCampaign(data) ? `<th colspan="4" title="Cases invoiced in the ${escapeHtml(campaignLabel(data))} window, and those sales with the multiplier applied. Every third case adds another half point per ringgit, so 3 cases pay 1.5x the window's sales and 6 pay 2x. The after-1/1/26 pair is empty because nothing available identifies a case's vintage.">MAY MULTIPLIER POINT ${escapeHtml(campaignLabel(data))}</th>` : ""}
@@ -974,7 +974,7 @@
             const collectedCell = collected
                 ? fmtRM(collected)
                 : `<span class="sr-muted">—</span>`;
-            const collectedTitle = `Cash received in ${data.year} through ${MONTH_ABBR[lm - 1]}, regardless of invoice date; credited to invoice agent.`;
+            const collectedTitle = `Cash received in ${data.year} through ${MONTH_ABBR[lm - 1]}, regardless of invoice date, less EPP; credited to invoice agent.`;
             // Collected sits between the months and TOTAL, one merged cell per agent.
             if (first) {
                 // Every NOC cell on the agent's lines, the cases the figure sums.
@@ -1167,7 +1167,7 @@
                 <th rowspan="2" class="sr-no">NO</th><th rowspan="2" class="sr-name">NAME</th>
                 <th rowspan="2">TYPE</th>
                 ${ft.months.map(m => `<th colspan="2">${mon(m)}</th>`).join("")}
-                <th rowspan="2" title="Cash received against this agent's invoices from 1 Oct.">COLLECTED<br>PAYMENT</th>
+                <th rowspan="2" title="Cash received against this agent's invoices from 1 Oct, less EPP.">COLLECTED<br>PAYMENT</th>
                 <th colspan="2" class="sr-col-total">TOTAL</th>
                 <th colspan="2" class="sr-col-acc">ACC<br>(from 1 Oct)</th>
                 <th rowspan="2" class="sr-col-ep">UP TO DATE<br>EP POINT<br>(from 1 Oct)</th>

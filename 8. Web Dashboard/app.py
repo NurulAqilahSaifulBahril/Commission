@@ -3939,6 +3939,11 @@ TOP_ROOKIE_N = 5
 # Left off Top Rookie by hand (user, 17 Dec 2026: "remove olivier from top
 # rookie"). Matched on the start of the space-stripped display name.
 TOP_ROOKIE_EXCLUDED = ("olivierkoh", "oliverkoh")
+# Invoices that do not count as anyone's first sale (user, 2026-12-18:
+# "consider cj loo as rookie"): 1000046 is CJ Loo's unpaid 19 Mar 2024
+# invoice to customer "Cj" (RM 0 received), which made him look like a 2024
+# agent. His first real sale is 20 Apr 2026.
+TOP_ROOKIE_IGNORED_INVOICES = ("1000046",)
 _FIRST_SALE_CACHE: dict = {}
 
 
@@ -3968,8 +3973,10 @@ def _agent_first_sale_dates() -> dict[str, str]:
          WHERE COALESCE(i.is_deleted, FALSE) IS NOT TRUE
            AND i.invoice_date IS NOT NULL
            AND COALESCE(BTRIM(a.name), '') <> ''
+           AND TRIM(COALESCE(i.invoice_number, '')) NOT IN ({ignored})
          GROUP BY a.name
-    """
+    """.replace("{ignored}", ", ".join(
+        "'" + n.replace("'", "''") + "'" for n in TOP_ROOKIE_IGNORED_INVOICES) or "''")
     out = None
     for attempt in range(3):
         try:
@@ -4063,11 +4070,22 @@ def _overview_sales_report_lists(year: int, through: int | None):
         _normalize_search_text(a.get("agent")): a.get("collected_cases") or []
         for a in agents
     }
+    ans_lines_by_agent = {
+        _normalize_search_text(a.get("agent")): a.get("ep_lines") or []
+        for a in agents
+    }
     for row in ranked:
         full_row = {
             **row,
             "collected_cases": collected_cases_by_agent.get(
                 _normalize_search_text(row.get("agent")), []),
+            # The cases behind the ANS cell (user, 2026-12-18): month,
+            # customer, invoice, RES/COM line, ANS and whether fully paid.
+            "ans_cases": [
+                {"m": int(l.get("m") or 0), "n": l.get("n") or "", "inv": l.get("i") or "",
+                 "k": l.get("k") or "", "s": round(float(l.get("s") or 0), 2),
+                 "f": bool(l.get("f"))}
+                for l in ans_lines_by_agent.get(_normalize_search_text(row.get("agent")), [])],
         }
         channel = "internal" if row["channel"].lower() == "internal" else "outsource"
         full_ranking[channel].append(full_row)
@@ -4247,7 +4265,7 @@ def _overview_collected(year: int, months) -> float | None:
     """Total Collected Payment card (user, 4 Dec 2026): cash received in the
     chosen month(s) -- every payment whose payment date (Malaysia time) falls
     in the period, on any invoice that is not deleted, whatever year the
-    invoice is from. None when the payment table cannot be read, so the card
+    invoice is from, less EPP (_net_of_epp_payments_sql). None when the payment table cannot be read, so the card
     shows a dash rather than a made-up zero."""
     months = sorted(int(m) for m in months if int(m) >= 1)
     if not months:
@@ -4258,12 +4276,19 @@ def _overview_collected(year: int, months) -> float | None:
         return hit[1]
     m0, m1 = months[0], months[-1]
     ey, em = (year + 1, 1) if m1 >= 12 else (year, m1 + 1)
+    net_ctes = _net_of_epp_payments_sql(f"""
+          SELECT DISTINCT p0.linked_invoice AS bubble_id
+            FROM payment p0
+            JOIN invoice i0 ON i0.bubble_id = p0.linked_invoice
+           WHERE COALESCE(i0.is_deleted, FALSE) IS NOT TRUE
+             AND p0.payment_date >= TIMESTAMPTZ '{year:04d}-{m0:02d}-01 00:00+08'
+             AND p0.payment_date <  TIMESTAMPTZ '{ey:04d}-{em:02d}-01 00:00+08'""")
+    # Less EPP (user, 2026-12-18), like every Collected Payment figure.
     sql = f"""
-        SELECT SUM(COALESCE(p.amount, 0))::numeric AS paid
-          FROM payment p
-          JOIN invoice i ON i.bubble_id = p.linked_invoice
-         WHERE COALESCE(i.is_deleted, FALSE) IS NOT TRUE
-           AND p.payment_date >= TIMESTAMPTZ '{year:04d}-{m0:02d}-01 00:00+08'
+        WITH {net_ctes}
+        SELECT SUM(p.net_amount)::numeric AS paid
+          FROM net_pay p
+         WHERE p.payment_date >= TIMESTAMPTZ '{year:04d}-{m0:02d}-01 00:00+08'
            AND p.payment_date <  TIMESTAMPTZ '{ey:04d}-{em:02d}-01 00:00+08'
     """
     value = None
@@ -4295,13 +4320,19 @@ def _overview_collected_by_month(year: int, months) -> dict | None:
         return hit[1]
     m0, m1 = months[0], months[-1]
     ey, em = (year + 1, 1) if m1 >= 12 else (year, m1 + 1)
+    net_ctes = _net_of_epp_payments_sql(f"""
+          SELECT DISTINCT p0.linked_invoice AS bubble_id
+            FROM payment p0
+            JOIN invoice i0 ON i0.bubble_id = p0.linked_invoice
+           WHERE COALESCE(i0.is_deleted, FALSE) IS NOT TRUE
+             AND p0.payment_date >= TIMESTAMPTZ '{year:04d}-{m0:02d}-01 00:00+08'
+             AND p0.payment_date <  TIMESTAMPTZ '{ey:04d}-{em:02d}-01 00:00+08'""")
     sql = f"""
+        WITH {net_ctes}
         SELECT EXTRACT(MONTH FROM p.payment_date AT TIME ZONE 'Asia/Kuala_Lumpur')::int AS m,
-               SUM(COALESCE(p.amount, 0))::numeric AS paid
-          FROM payment p
-          JOIN invoice i ON i.bubble_id = p.linked_invoice
-         WHERE COALESCE(i.is_deleted, FALSE) IS NOT TRUE
-           AND p.payment_date >= TIMESTAMPTZ '{year:04d}-{m0:02d}-01 00:00+08'
+               SUM(p.net_amount)::numeric AS paid
+          FROM net_pay p
+         WHERE p.payment_date >= TIMESTAMPTZ '{year:04d}-{m0:02d}-01 00:00+08'
            AND p.payment_date <  TIMESTAMPTZ '{ey:04d}-{em:02d}-01 00:00+08'
          GROUP BY 1
     """
@@ -4389,7 +4420,8 @@ def get_overview():
         # The share-key leaderboard keeps its existing aggregate-only view.
         if request.path in ("/api/public/overview", "/api/public/overview/pdf"):
             full_ranking = {
-                channel: [{k: v for k, v in row.items() if k != "collected_cases"}
+                channel: [{k: v for k, v in row.items()
+                           if k not in ("collected_cases", "ans_cases")}
                           for row in rows]
                 for channel, rows in (full_ranking or {}).items()
             }
@@ -5658,7 +5690,7 @@ def _sales_report_targets(year: int) -> dict[str, float]:
 
 
 _FIRST_PAYMENT_CACHE: dict[int, tuple[float, dict]] = {}
-_PAYMENTS_CACHE: dict[tuple[int, int], tuple[float, dict]] = {}
+_PAYMENTS_CACHE: dict[tuple, tuple[float, dict]] = {}
 _COLLECTED_PAYMENTS_CACHE: dict[tuple[int, int], tuple[float, list[dict]]] = {}
 
 
@@ -6291,8 +6323,12 @@ def _paid_in_full_on_first_payment(payments: list | None, net_total) -> bool:
     return net_total > 0 and first >= float(net_total) - 0.005
 
 
-def _sales_report_payments(year: int, upto_month: int) -> dict[str, "Decimal"]:
+def _sales_report_payments(year: int, upto_month: int, net: bool = False) -> dict[str, "Decimal"]:
     """Cash received on report-year invoices, keyed by invoice bubble_id.
+
+    net=True takes EPP off (_net_of_epp_payments_sql; user, 2026-12-18) for
+    Collected Payment figures (Fast Track, the case hover's cash). Fully-paid
+    status and case placement keep the gross figure (net=False).
 
     Used for invoice-level calculations such as fully-paid status and case
     placement. The separate Collected Payment column uses
@@ -6309,7 +6345,7 @@ def _sales_report_payments(year: int, upto_month: int) -> dict[str, "Decimal"]:
     """
     from decimal import Decimal as _D
 
-    key = (int(year), int(upto_month))
+    key = (int(year), int(upto_month), bool(net))
     hit = _PAYMENTS_CACHE.get(key)
     if hit and (time.time() - hit[0]) < _RESPONSE_CACHE_TTL_SECONDS:
         return hit[1]
@@ -6323,8 +6359,10 @@ def _sales_report_payments(year: int, upto_month: int) -> dict[str, "Decimal"]:
                   OR {_first_paid_in_year_sql("invoice", year)})
              AND COALESCE(is_deleted, FALSE) IS NOT TRUE
         )
-        SELECT p.linked_invoice AS inv, SUM(COALESCE(p.amount, 0))::numeric AS paid
-          FROM payment p
+        {(", " + _net_of_epp_payments_sql("SELECT bubble_id FROM inv")) if net else ""}
+        SELECT p.linked_invoice AS inv,
+               SUM({"p.net_amount" if net else "COALESCE(p.amount, 0)"})::numeric AS paid
+          FROM {"net_pay" if net else "payment"} p
           JOIN inv ON inv.bubble_id = p.linked_invoice
          WHERE p.payment_date IS NOT NULL
            AND (p.payment_date AT TIME ZONE 'Asia/Kuala_Lumpur')
@@ -6356,6 +6394,80 @@ def _sales_report_payments(year: int, upto_month: int) -> dict[str, "Decimal"]:
     return out
 
 
+def _net_of_epp_payments_sql(scope_sql: str) -> str:
+    """CTEs (to follow WITH) giving `net_pay`: one row per payment on the
+    invoices `scope_sql` selects (a SELECT of invoice bubble_ids), with
+    `net_amount` = the payment less EPP (user, 2026-12-18: every Collected
+    Payment figure leaves EPP out, so Collected ties to ANS's Original Price).
+
+    The invoice's EPP is the commission engine's figure -- its EPP interest
+    lines, else the payments' epp_cost, else the effective_epp rate -- and it
+    comes off the payment(s) that take the running total from the invoice
+    total less EPP up to the invoice total: that slice is not counted, and
+    nothing more (cash past the total still counts). A payment
+    recorded with its own epp_cost already sits there, so the result matches
+    amount - epp_cost on it. An invoice with no EPP counts every payment in
+    full, as before. Running totals use every payment ever made on the
+    invoice, so a year's figure is not thrown by payments in earlier years.
+    """
+    return f"""
+        net_scope AS ({scope_sql}),
+        net_epp AS (
+          SELECT i.bubble_id,
+                 COALESCE(i.total_amount, 0)::numeric AS total,
+                 COALESCE(
+                   NULLIF(items.epp, 0),
+                   NULLIF(pays.epp, 0),
+                   NULLIF(CASE
+                     WHEN i.effective_epp > 1.0 AND i.effective_epp < 2.0
+                       THEN (i.total_amount * (i.effective_epp - 1.0) / i.effective_epp)::numeric
+                     WHEN i.effective_epp >= 2.0 AND i.effective_epp <= 100.0
+                       THEN (i.total_amount * (i.effective_epp / 100.0) / (1.0 + i.effective_epp / 100.0))::numeric
+                     ELSE 0 END, 0),
+                   0)::numeric(14, 2) AS epp
+            FROM invoice i
+            JOIN net_scope s ON s.bubble_id = i.bubble_id
+            LEFT JOIN LATERAL (
+              SELECT COALESCE(SUM(d.amt), 0) AS epp FROM (
+                SELECT MAX(CASE WHEN COALESCE(ii.description, '') ILIKE '%epp%interest%'
+                                THEN COALESCE(ii.amount, ii.unit_price, 0) ELSE 0 END) AS amt
+                  FROM invoice_item ii
+                 WHERE ii.linked_invoice = i.bubble_id OR ii.bubble_id = ANY(i.linked_invoice_item)
+                 GROUP BY TRIM(REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(
+                          COALESCE(ii.description, ''), 'moths', 'months', 'gi'),
+                          '(\\d+)\\s*months', '\\1months', 'gi'), '\\s+', ' ', 'g'))
+              ) d
+            ) items ON TRUE
+            LEFT JOIN LATERAL (
+              SELECT SUM(COALESCE(p.epp_cost, 0)) AS epp
+                FROM payment p WHERE p.linked_invoice = i.bubble_id
+            ) pays ON TRUE
+        ),
+        net_run AS (
+          SELECT p.id, p.linked_invoice, p.payment_date, p.created_at,
+                 COALESCE(p.amount, 0)::numeric AS amount,
+                 SUM(COALESCE(p.amount, 0)) OVER (
+                   PARTITION BY p.linked_invoice
+                   ORDER BY p.payment_date NULLS LAST, p.id
+                   ROWS UNBOUNDED PRECEDING)::numeric AS run
+            FROM payment p
+            JOIN net_scope s ON s.bubble_id = p.linked_invoice
+        ),
+        net_pay AS (
+          SELECT r.*, e.epp,
+                 -- Only the slice between total - EPP and total comes off:
+                 -- an invoice never loses more than its EPP, and cash past
+                 -- the total (overpayments) still counts as before.
+                 CASE WHEN e.epp > 0 AND e.epp < e.total
+                      THEN r.amount
+                           - (LEAST(GREATEST(r.run, e.total - e.epp), e.total)
+                              - LEAST(GREATEST(r.run - r.amount, e.total - e.epp), e.total))
+                      ELSE r.amount END AS net_amount
+            FROM net_run r
+            JOIN net_epp e ON e.bubble_id = r.linked_invoice
+        )"""
+
+
 def _sales_report_collected_payments(year: int, upto_month: int) -> list[dict]:
     """All cash received in this report year through `upto_month`, grouped by
     invoice and payment month, credited to the invoice's agent regardless of
@@ -6373,6 +6485,11 @@ def _sales_report_collected_payments(year: int, upto_month: int) -> list[dict]:
         return hit[1]
 
     end_year, end_month = (year + 1, 1) if upto_month >= 12 else (year, upto_month + 1)
+    net_ctes = _net_of_epp_payments_sql(f"""
+          SELECT DISTINCT p0.linked_invoice AS bubble_id FROM payment p0
+           WHERE p0.payment_date IS NOT NULL
+             AND (p0.payment_date AT TIME ZONE 'Asia/Kuala_Lumpur') >= DATE '{year:04d}-01-01'
+             AND (p0.payment_date AT TIME ZONE 'Asia/Kuala_Lumpur') < DATE '{end_year:04d}-{end_month:02d}-01'""")
     sql = f"""
         WITH invoice_agents AS (
           SELECT DISTINCT ON (au.bubble_id) au.bubble_id, au.name, au.agent_type
@@ -6388,19 +6505,24 @@ def _sales_report_collected_payments(year: int, upto_month: int) -> list[dict]:
                WHERE u2.bubble_id IS NOT NULL
             ) au
            ORDER BY au.bubble_id, au.pri
-        )
+        ),
+        {net_ctes}
         SELECT i.bubble_id AS inv,
                TRIM(COALESCE(i.invoice_number, '')) AS invoice_number,
                COALESCE(NULLIF(TRIM(i.customer_name_snapshot), ''), c.name, '(unknown)') AS customer,
                ia.name AS agent, ia.agent_type,
                EXTRACT(MONTH FROM (p.payment_date AT TIME ZONE 'Asia/Kuala_Lumpur'))::int AS paid_month,
                TO_CHAR((p.payment_date AT TIME ZONE 'Asia/Kuala_Lumpur'), 'Mon') AS paid_month_name,
-               COALESCE(i.total_amount, 0)::numeric AS invoice_total,
-               SUM(COALESCE(p.amount, 0))::numeric AS collected,
+               -- % Payment is of the total less EPP, so a fully paid
+               -- EPP invoice reads 100% (user, 2026-12-18).
+               (COALESCE(i.total_amount, 0)
+                - CASE WHEN MAX(p.epp) < COALESCE(i.total_amount, 0) THEN MAX(p.epp) ELSE 0 END
+               )::numeric AS invoice_total,
+               SUM(p.net_amount)::numeric AS collected,
                COUNT(p.id)::int AS payment_count,
                MAX((p.payment_date AT TIME ZONE 'Asia/Kuala_Lumpur')::date) AS last_paid
           FROM invoice i
-          JOIN payment p ON p.linked_invoice = i.bubble_id
+          JOIN net_pay p ON p.linked_invoice = i.bubble_id
           LEFT JOIN customer c ON c.customer_id = i.linked_customer
           LEFT JOIN invoice_agents ia ON ia.bubble_id = i.linked_agent
          WHERE COALESCE(i.is_deleted, FALSE) IS NOT TRUE
@@ -6411,7 +6533,7 @@ def _sales_report_collected_payments(year: int, upto_month: int) -> list[dict]:
                   ia.name, ia.agent_type, i.total_amount,
                   EXTRACT(MONTH FROM (p.payment_date AT TIME ZONE 'Asia/Kuala_Lumpur')),
                   TO_CHAR((p.payment_date AT TIME ZONE 'Asia/Kuala_Lumpur'), 'Mon')
-        HAVING SUM(COALESCE(p.amount, 0)) <> 0
+        HAVING SUM(p.amount) <> 0
     """
     rows = None
     for attempt in range(3):
@@ -7168,6 +7290,7 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
     with ThreadPoolExecutor(max_workers=4) as ex:
         f_roles = ex.submit(_with_replay, _sales_report_role_index)
         f_payments = ex.submit(_with_replay, _sales_report_payments, year, last_month)
+        f_payments_net = ex.submit(_with_replay, _sales_report_payments, year, last_month, True)
         f_payment_rows = ex.submit(_with_replay, _sales_report_payment_rows, year, last_month)
         f_case_dates = ex.submit(_with_replay, _sales_report_case_dates, year)
         f_carryover = ex.submit(_with_replay, _sales_report_carryover, year)
@@ -7181,6 +7304,7 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
         # the request the way it did when these ran in a straight line.
         roles = f_roles.result()
         payments = f_payments.result()
+        payments_net = f_payments_net.result()
         payment_rows = f_payment_rows.result()
         case_dates = f_case_dates.result()
         ep_windows = _ep_multiplier_windows()
@@ -7344,7 +7468,7 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
                                      payment_rows.get(str(bubble or "")),
                                      r.get("total_amount"), ans, fully_paid,
                                      (paid_so_far / total * 100) if total > 0 else None,
-                                     payments.get(str(bubble or ""), zero))
+                                     payments_net.get(str(bubble or ""), zero))
         if customer:
             entry["custs"].setdefault(kind, {}).setdefault(when.month, []).append(customer)
         if when.month == SALES_REPORT_SPLIT_MONTH:
@@ -7365,7 +7489,7 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
         # Fast Track's Collected Payment: cash in on its own window's cases.
         if (SALES_REPORT_FAST_TRACK["start"] <= when.strftime("%Y-%m-%d")
                 <= SALES_REPORT_FAST_TRACK["end"]):
-            entry["ft_collected"] = entry.get("ft_collected", zero) + payments.get(str(bubble or ""), zero)
+            entry["ft_collected"] = entry.get("ft_collected", zero) + payments_net.get(str(bubble or ""), zero)
         ep_fixed = (SALES_REPORT_EP_OVERRIDES.get(str(bubble or "").strip())
                     or SALES_REPORT_EP_OVERRIDES.get(str(r.get("invoice_number") or "").strip()))
         # A late entry (paid in one month, keyed in a later one, from August)
@@ -7375,8 +7499,12 @@ def _sales_report_payload_uncached(year: int, through: int | None = None) -> dic
         # the ANS it is worked on, the EP and the rule. EP is earned on ANS,
         # not total less EPP (user, 4 Dec 2026), so the hover ties to the
         # month's ANS column.
+        # "i" invoice and "f" fully paid: for the Leaderboard's Full Ranking
+        # ANS hover (user, 2026-12-18), which says the price each case is at.
         ep_line = {"m": when.month, "n": str(r.get("customer_name") or "").strip(),
-                   "k": kind, "s": float(ans)}
+                   "k": kind, "s": float(ans),
+                   "i": str(r.get("invoice_number") or "").strip(),
+                   "f": bool(fully_paid)}
         entry["ep_lines"].append(ep_line)
         # A case on the report's COM line earns EP by the commercial rule -- the
         # first RM40,000 at 100%, the balance at 40%, for invoices dated from the
@@ -10706,11 +10834,24 @@ def _anp_collected_by_invoice(invoice_numbers: list) -> dict:
         excluded = getattr(anp_mod, "EXCLUDED_PAYMENT_IDS_SQL", "(-1)")
         # The 1st payment only: the earliest paid-on payment with an amount,
         # the same first-payment row the late-entry check reads.
+        # Less EPP (user, 2026-12-18): a 1st payment that already settles
+        # the invoice counts only up to its total less EPP.
+        # EPP is well under half an invoice, so only an invoice with a payment
+        # over half its total can have a 1st payment that reaches that line;
+        # every other 1st payment is taken as it stands (keeps this quick).
+        net_ctes = _net_of_epp_payments_sql("""
+          SELECT DISTINCT i0.bubble_id FROM invoice i0
+            JOIN payment p0 ON p0.linked_invoice = i0.bubble_id
+           WHERE i0.invoice_number IS NOT NULL
+             AND COALESCE(p0.amount, 0) > COALESCE(i0.total_amount, 0) / 2""")
         sql = f"""
+            WITH {net_ctes}
             SELECT DISTINCT ON (i.invoice_number)
-                   i.invoice_number AS inv, COALESCE(p.amount, 0)::numeric AS paid
+                   i.invoice_number AS inv,
+                   COALESCE(np.net_amount, COALESCE(p.amount, 0))::numeric AS paid
               FROM invoice i
               JOIN payment p ON p.linked_invoice = i.bubble_id
+              LEFT JOIN net_pay np ON np.id = p.id
              WHERE i.invoice_number IS NOT NULL
                AND p.payment_date IS NOT NULL
                AND p.id NOT IN {excluded}

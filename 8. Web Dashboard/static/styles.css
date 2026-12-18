@@ -5748,3 +5748,31 @@ body.phone-mode .anp-note-card .anp-note-tiers {
     justify-content: center;
     white-space: nowrap;
 }
+
+/* Customer / invoice search on the Sales Leaderboard (user, 2026-12-18). */
+.lb-search-panel { margin-bottom: 0; }
+.lb-search-bar { display: flex; gap: 8px; align-items: center; padding: 4px 0 2px; }
+.lb-search-input {
+    flex: 1; min-width: 0; padding: 10px 14px; font-size: 14px;
+    border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; color: #0f172a;
+}
+.lb-search-input:focus { outline: none; border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, .15); }
+.lb-search-results { margin-top: 12px; }
+.lb-search-count { font-size: 13px; color: #475569; margin-bottom: 8px; }
+.lb-search-scroll { max-height: 360px; overflow: auto; }
+.lb-search-table { width: 100%; }
+.lb-search-table thead th { position: sticky; top: 0; background: #f8fafc; z-index: 1; }
+.fr-agent-row[hidden], .lb-search-results[hidden], #lbSearchClear[hidden] { display: none !important; }
+/* No card background or outline on the search box (user, 2026-12-18): it
+   sits on the page itself, lined up with the cards above. */
+.overview-main .card.overview-panel.lb-search-panel {
+    /* Grey background, still no outline (user, 2026-12-18). */
+    background: #eef1f5;
+    border: none;
+    box-shadow: none;
+    border-radius: 12px;
+    padding: 16px 18px;
+}
+/* Full Ranking ANS pop-up (user, 2026-12-18): no PDF button for ANS. */
+#frCollectedPdf[hidden] { display: none !important; }
+.fr-ans-note { padding: 6px 2px 0; font-size: 11.5px; }

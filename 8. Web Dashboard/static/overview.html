@@ -17,7 +17,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/styles.css?v=20261210-mobile-collected-modal">
+    <link rel="stylesheet" href="/static/styles.css?v=20261218-lb-search-grey">
 </head>
 <body class="report-page">
     <div class="app-container">
@@ -153,6 +153,24 @@
             <!-- The four cards in one row, on the menu's dark colour. -->
             <section class="metrics-row overview-money-row overview-cards-row" id="overviewCards"></section>
 
+            <!-- Customer / invoice search (user, 2026-12-18): finds the
+                 period's collected-payment cases by customer name or invoice
+                 number, lists them with their agent, and narrows the Full
+                 Ranking to those agents. Logged-in page only. Sits above the
+                 Million Dollar Producer Club (user, 2026-12-18). -->
+            <section class="card overview-panel lb-search-panel">
+                <div class="card-header">
+                    <h3>Find a customer or invoice</h3>
+                </div>
+                <div class="lb-search-bar">
+                    <input type="search" id="lbSearch" class="lb-search-input" autocomplete="off"
+                           placeholder="Type a customer name or invoice no., e.g. INV-1008805"
+                           aria-label="Search customer name or invoice">
+                    <button type="button" id="lbSearchClear" class="btn btn-secondary" hidden>Clear</button>
+                </div>
+                <div id="lbSearchResults" class="lb-search-results" hidden></div>
+            </section>
+
             <!-- The leaderboard panels, 3 per row on a desktop (user, 4 Dec
                  2026): Club + Producers Internal + Producers Outsource /
                  Cases + Record + Direct / Top Rookie Internal + Top Rookie
@@ -264,7 +282,7 @@
             <div id="frCollectedModal" class="modal" style="display:none;">
                 <div class="modal-content fr-collected-modal-content">
                     <div class="modal-header">
-                        <h3>Collected payment by case</h3>
+                        <h3 id="frDetailModalTitle">Collected payment by case</h3>
                         <button type="button" id="frCollectedPdf" class="btn btn-secondary"
                                 title="Download this Collected Payment detail as a PDF." aria-label="Download PDF">
                             <svg class="share-icon dl-icon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M8 10.5H6.5A1.5 1.5 0 0 0 5 12v7.5A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V12a1.5 1.5 0 0 0-1.5-1.5H16"/></svg>
@@ -288,7 +306,7 @@
         </main>
     </div>
 
-    <script src="/static/overview.js?v=20261210-mobile-collected-modal"></script>
+    <script src="/static/overview.js?v=20261218-fr-click-hint"></script>
     <script src="/static/updater.js?v=20260923-adminonly"></script>
     <script src="/static/sidebar_toggle.js?v=20261014-2"></script>
     <script src="/static/greeting.js?v=20261028-pages"></script>
